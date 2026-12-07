@@ -1,0 +1,116 @@
+Foliumと現在のSafari向け3DS Web版の比較点検
+調査日: 2026-12-08（日本時間）
+
+結論
+現在のWeb版をFoliumと同等の完成度・速度・互換性と説明する根拠はない。
+FoliumもAzahar系FastInterpを使用できるため、「JIT不要」だけでは差別化にならない。
+今回のWeb版の目標上の利点は、Safariから利用でき、独自のIPA署名・インストールを不要にできること。
+性能や安定性でFoliumを上回るかどうかは同じiPhone・同じゲームでの測定が必要。
+この点検ではアプリやゲームの実機テストは行っていない。ソース確認と公式公開情報の比較である。
+
+比較対象を固定
+Folium main: f8b14ddf21c7ad03967269961c8c6f79d4838c84
+Foliumが参照するCytrus: d421219acdcb0ad5494ab68777a52a87465fd8ae
+Web版: Argon0180/3ds-web、web-bootstrap、a3f755c51db0974c89b16779cd4e3df7042f1af4
+Web版のAzaharベース: 11eceda5e0e682a1f44e396bf954a1b9137097ca（取得スクリプトの固定値）
+FoliumのApp Store配布バイナリと公開mainが完全に一致するかは未確認。
+特に過去の配布履歴に記載された機能を、現行公開ソースで実装済みと自動判定しない。
+
+要求ごとの比較
+【実行方式】
+Folium: iOSネイティブ、Swift/UIKitとCytrusのC++。描画はVulkanをMoltenVK経由で利用。
+Web版: C++→WebAssembly、Web Worker、SharedArrayBuffer、WebGL2/OffscreenCanvas。
+SwiftUIやMetalのコードをそのままWeb版へ転用する構成ではない。
+
+【JITなし】
+Folium: SceneDelegateの初期値はCPU JIT=false、shader JIT=false、fastInterpreter=true。
+Cytrusのcore.cppにもFastInterpを選択する経路がある。
+Web版: frontendのCPU JITとshader JITがdisabled、FastInterpがenabled。
+どちらもCPUゲスト命令のインタープリター経路を持つ。速度比較は未実施。
+Safari内部のWebAssembly最適化と、利用者がAltJIT等で有効化するエミュレーターJITは別物。
+「Safari自体も一切JITしない」という意味での保証はしていない。
+
+【ゲーム形式】
+Folium現行公開UI: .3ds/.cci/.cxi をCytrus用として列挙。
+Web版: 復号済み.3ds/.cci/.cxi/.app、homebrew .3dsx/.elfを列挙。
+パッケージ由来の対応形式があることと、全タイトルが動作することは別。
+CIA: Folium現行公開UIの拡張子リストには含まれない。コア内のCIA処理だけでUI対応とは判定できない。
+Web版も直接インストールUI/APIがない。既存のcia2cci.pyは事前変換用であり、Safari内CIA対応ではない。
+
+【ライブラリ・ファイルアクセス】
+Folium: アプリ管理ディレクトリ、ヘッダー由来の情報・アイコンを扱うネイティブのライブラリ。
+Web版: フォルダーの一覧・ファイルをローカルで扱うコードあり。
+SafariではChromiumのshowDirectoryPickerによる永続ハンドルに依存できず、再選択の経路がある。
+WebKit向けにOPFSのローカルコピーもある。端末容量やブラウザーによる保存領域削除の試験が必要。
+ゲームデータをD1へアップロードする構成は採用していない。
+
+【オフライン】
+Folium: ゲーム・設定・データはネイティブのファイル領域を使用。通信なしの起動は本点検では未実測。
+Web版: ローカルゲーム読込はあるが、coi-sw.jsはfetchで取得した応答へCOOP/COEPを追加するだけ。
+Cache Storageへの保存とオフライン時の応答がなく、ネットを切った後のページ再起動を保証できない。
+現在は「完全オフライン対応」と報告できない。
+
+【セーブ・ステート】
+Folium: 通常セーブ用ディレクトリあり。App Storeの過去履歴には3DSステートのexport等の記載がある。
+ただし取得した現行Cytrus.swift/bridgeとCytrusControllerでは同等のステートUI/APIを確認できず、版差がある。
+現行配布版でのステート/セーブimport-exportは実測が必要。
+Web版: IDBFS/IndexedDBへの保存、3スロットのステート保存・復元、ZIPバックアップexportのコードあり。
+バックアップZIPのimportは未実装。ZIPの構造・パス拒否テストの合格は、実ゲームのセーブ互換性を意味しない。
+通常セーブとステートを区別し、Foliumとのステート相互互換を保証しない。
+
+【入力】
+Folium: GameControllerとタッチ、スティックを扱うネイティブ実装。
+Web版: Gamepad API、下画面タッチ、マルチタッチ仮想パッドのコードあり。
+BluetoothとUSBの実際の認識はiPhone機種・iOS・機器・アダプターごとに未検証。
+Web版の入力ユニットテスト合格と、実機コントローラー対応を区別する。
+
+【画面配置・ソフト別設定】
+Folium: 2画面のビューと縦横向けレイアウトコードあり。任意位置へのドラッグ編集は今回未確認。
+Web版: コア設定がdefaultで上下配置。コントローラー領域は縦横に応じてCSS配置。
+2画面を独立して自由配置する編集機能は未実装。
+FoliumにはCPUクロック、解像度、シェーダー等の設定があるが、取得範囲でソフト別永続化は未確認。
+Web版の?cpu=指定はあるが、ソフト別の性能設定保存UIは未実装。
+
+【日本語・料金・アカウント】
+Foliumの日本App Store表示は有料＋アプリ内購入、言語は英語。公開ソースにもStoreKit購入処理あり。
+Web版は現状イタリア語UIで、日本語化は未実装。今回のWeb版に課金・ログイン処理は追加していない。
+Cloudflareへのデプロイ自体はまだ行っておらず、無料枠での運用確認も未実施。
+
+重要な不足とリスク
+P1: CIA直接インストールがなく、必須要件を満たさない。
+P1: オフライン用資源キャッシュがなく、完全オフラインでの再起動を満たさない。
+P1: セーブのimport経路がなく、export→再importの往復復元を満たさない。
+P1: iPhoneの起動・描画・音声・性能を未検証。Webビルドは初期メモリー1GB、上限4GB、
+    pthread poolがhardwareConcurrency+8で、Safariのメモリー圧迫リスクがある。
+    これはソースから推定したリスクであり、当該設定で必ずクラッシュすると確認したものではない。
+P2: 日本語UI、自由な2画面配置、ソフト別設定の保存UIが未実装。
+P2: Foliumは更新されたAzahar系コアを取り込む一方、Webパッチは2026-11-12の固定コミット向け。
+    最新Azaharへ無条件に上書きせず、パッチ適用・FastInterpの正当性・性能を個別に確認する必要がある。
+
+ライセンスと再利用判断
+FoliumとCytrusはGPLv3のライセンス文書を公開。WebベースもGPLv3-or-later。
+GPLコードは条件を守って再利用できるが、商標・アイコン・ストア素材まで自由利用可能とは推定しない。
+FoliumのSwift/UIKit・GameController・MoltenVK呼出しはSafariへ直接移植できない。
+参考にする対象はJITなし初期値、入力解放・画面回転、セーブの操作設計、設定項目と実測条件。
+コードを取り込む場合は由来・コミット・著作権表示・対応ソース・依存ライセンスを記録する。
+本点検でFoliumのコードをWeb版へ移植・変更してはいない。
+
+検証状況と優先順
+既存Webテスト14件が成功。CIでも同テスト、Emscripten導入、固定Azahar取得まで成功を確認。
+点検時点のCIはコアのコンパイル中。WASM生成成功・ゲーム起動成功はまだ未確認。
+1. 実コアのビルド成功と適法なテストデータでの初回起動。
+2. iPhone Safariでメモリー・描画・音声・FPSの測定。
+3. オフライン再起動と通常セーブのexport/importを先に成立させる。
+4. CIA、自由配置、ソフト別設定、日本語化を順次実装。
+5. Foliumと同じ機種、iOS、ゲーム版、場面、解像度、CPUクロックで比較する。
+   冷間起動とウォームキャッシュを分け、平均FPS、停止時間、音切れ、10分後の発熱、再起動後のセーブを記録。
+
+一次資料
+Folium公開ソース: https://github.com/folium-app/Folium/tree/f8b14ddf21c7ad03967269961c8c6f79d4838c84
+JIT初期値: https://github.com/folium-app/Folium/blob/f8b14ddf21c7ad03967269961c8c6f79d4838c84/Folium/Classes/SceneDelegate.swift
+対応拡張子: https://github.com/folium-app/Folium/blob/f8b14ddf21c7ad03967269961c8c6f79d4838c84/Folium/Enumerations/System/Extension.swift
+Cytrusブリッジ: https://github.com/folium-app/Cytrus/blob/d421219acdcb0ad5494ab68777a52a87465fd8ae/System/bridge.cpp
+Folium App Store: https://apps.apple.com/jp/app/folium/id6498623389
+Webベースの説明: https://github.com/DomenicoGonnelli/gaemboy-3ds-web
+現在のWebソース: https://github.com/Argon0180/3ds-web/tree/a3f755c51db0974c89b16779cd4e3df7042f1af4
+Webビルド: https://github.com/Argon0180/3ds-web/actions/runs/47940236167

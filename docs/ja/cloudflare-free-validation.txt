@@ -1,0 +1,87 @@
+Cloudflare無料枠とWeb版修正・検証記録
+2026-12-08（日本時間）
+
+結論
+Workers Free＋Static Assets＋D1 Freeを使い、エミュレーション・ゲーム・セーブを端末内に置く構成なら、
+個人利用を無料で運用する設計は可能。ただし公開先アカウントの契約・使用済み容量は未確認。
+有料プランへ加入しないことが0円運用の条件。すでにWorkers Paidなら無料枠内でも月額基本料が発生する。
+Cloudflareへの公開はまだ実施していない。無料アカウントでの実稼働保証や無制限利用を宣言しない。
+
+無料枠（確認した公式情報）
+静的アセット: リクエストは無料・無制限、アセット保存の追加費用なし。
+1ファイル25MiB、Freeでは20,000ファイル/Worker versionまで。
+Workerスクリプト: 100,000リクエスト/日、CPU 10ms/呼出し、メモリー128MB。
+D1: 読み取り500万行/日、書き込み10万行/日、アカウント合計5GB。
+D1 Freeでは1DB最大500MB、最大10DB。枠はアカウント内で共有され、他のアプリ利用分も考慮が必要。
+Freeの上限到達時はWorker/APIの拒否やD1クエリーエラーになる。
+Paidに自動で切り替わる想定や、課金して処理を続行する想定は採用しない。
+無料維持と、アクセスが集中しても止まらないことは別の要件。
+
+構成と超過防止
+・HTML/JS/WASM/CSSはStatic Assetsで配信。run_worker_firstは/api/*だけ。
+・エミュレーションはiPhoneのCPU/GPUで実行し、Workerの10msや128MBを使用しない。
+・D1は公開版のversion/source_urlを1行だけ保持する任意のメタデータDB。
+・GET /api/releaseは主キーid=1を1回だけ取得。公開の書き込み・ROMアップロードAPIは設けない。
+・現在のプレイ画面はD1 APIに依存しない。D1停止中もキャッシュ済みローカルプレイを継続可能な設計。
+・ROM、暗号鍵、任天堂のシステムファイル、利用者のセーブをCloudflareやGitHubへ送信しない。
+・R2、KV、Durable Objects、Cron、有料ドメイン、Workers Paidへの変更は追加していない。
+・公開前に各アセット25MiB以内、ファイル数19,000以下を検査する処理を追加。
+・Worker/D1使用量が無料枠を超えれば処理停止を受け入れ、有料サービスで代替しない。
+
+容量と利用量の評価
+自分のforkで成功した修正前ビルドのWASMは10,897,728 bytes（約10.39MiB）で25MiB未満。
+このバイナリ単体ではStatic Assetsのファイル上限を満たす。修正版も生成後に再検査が必要。
+仮に1,000回/日ページを開き、毎回メタデータAPIを1回呼んでも、Worker約1,000回・D1約1,000行読取/日。
+この仮定ではWorkerの日次枠の約1%、D1読取枠の約0.02%。利用者操作によるD1書込は0。
+これは計算例であり、アクセス予測や実測値ではない。第三者の集中アクセスや他アプリとの合算では停止し得る。
+APIに設定したCache-Controlはブラウザー向けで、Cloudflareエッジで必ずD1照会を省く保証ではない。
+
+修正内容
+・アプリ資源を保存するService Workerと生成時のオフラインmanifestを追加。
+・キャッシュ途中で失敗した場合は不完全キャッシュを破棄。APIやPOST応答は保存対象外。
+・同一アプリが出力する無圧縮ZIP32の通常セーブ復元を実装（32MBまで）。
+・ZIPのCRC、サイズ、索引、重複名、絶対パス、パストラバーサルを検査してから書き込む。
+・復元は次回ゲーム起動前。動作中のコアへ上書きしない。永続化失敗時は起動を止める。
+・通常セーブZIPから大きなステートを除外し、出力サイズも復元上限以下に制限。
+・WASM初期予約1GB→512MB、上限4GB→2GB、pthread pool→4本に変更。
+・主要ボタンを日本語化し、改変版のソースリンクを自分のforkへ変更。
+・CIAを選択した際は未対応と表示。対応済みと誤表示しない。
+
+実施した検証
+・ローカル自動テスト22件成功（入力、ライブラリ、ZIP往復、破損ZIP拒否、
+  オフライン切断模擬、キャッシュ失敗処理、API書込拒否、D1クエリー上限）。
+・JavaScript、Python、bashの構文検査成功。
+・修正前コアのGitHub Actionsビルド成功、WebAssembly.validate成功。
+  https://github.com/Argon0180/3ds-web/actions/runs/47940236167
+・PC内蔵ブラウザーで修正版JS＋修正前コアを組み合わせた統合検証。
+  サーバー停止後のページ再読込、キャッシュからのWASM取得、Craftus Reloadedのタイトル描画を確認。
+  ログでFastInterpの生成とフレーム進行を確認。観測時約59.8fpsだが、PC上のhomebrewメニューの値であり、
+  iPhoneや市販ゲームの性能保証には使用しない。
+・同じ試験環境でステート保存・復元成功。WASMメモリーが約1,559MBに増加したため、iPhoneでは要注意。
+・小さなテストセーブZIPを復元予約→コア起動→ZIP再出力し、復元したマーカーのバイト一致を確認。
+  再出力ZIPは14ファイル、251,333 bytes。利用者の既存セーブは使っていない。
+・homebrewはテスト専用に公式配布から取得し、公開物には同梱していない。
+
+未完了・未検証
+・修正版512MBコアのCIはこの記録の作成時点でコンパイル中。
+  https://github.com/Argon0180/3ds-web/actions/runs/47942172644
+・iPhone Safari実機での起動・音声・発熱・メモリー・Bluetooth/USB入力。
+・PC homebrew試験でも音声サンプル生成は確認できていない。
+・CIAの直接インストール、2画面の任意配置、ソフト別設定保存、日本語UI全体の完成。
+・Cloudflareの契約がFreeか、既存のWorker/D1利用量がどれだけ残るかのアカウント実査。
+・Cloudflare本番でのCOOP/COEP、D1 migration、実際のrows_readとCPU時間の測定。
+
+公開前の手順
+1. 対象アカウントがWorkers Freeであること、既存利用量とD1容量を確認する。
+2. wrangler.example.jsoncを作業用設定へコピーし、そのFreeアカウントに作成したDB IDを設定。
+3. schema migrationでreleasesの小さな1テーブルだけを作成する。
+4. 修正版の成功ビルドを取得し、ファイルサイズと同梱物を再検査する。
+5. workers.devの無料URLへ公開し、静的資源がWorkerを経由していないことを確認する。
+6. 上限時のAPIエラーでプレイ画面を停止させないこと、オフライン再起動をiPhoneで確認する。
+7. 課金プラン・有料サービス・独自ドメインを有効化しない。
+
+公式資料
+https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/
+https://developers.cloudflare.com/workers/platform/limits/
+https://developers.cloudflare.com/d1/platform/pricing/
+https://developers.cloudflare.com/d1/platform/limits/

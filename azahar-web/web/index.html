@@ -20,7 +20,7 @@
   <button id="pick" type="button">ゲームを開く…</button><input id="file" type="file">
   <button id="lib-pick" type="button" class="alt">ゲームフォルダーを選択…</button><input id="lib-dir" type="file" webkitdirectory multiple>
 </div>
-<button id="import-backup" type="button" class="alt">セーブZIPを復元…</button><input id="backup-file" type="file" accept=".zip">
+<button id="import-backup" type="button" class="alt">通常セーブZIPを復元（32MBまで）…</button><input id="backup-file" type="file" accept=".zip">
 <section id="library" aria-label="ゲームライブラリ" hidden>
   <h2>ライブラリ</h2>
   <div id="library-actions">
@@ -106,7 +106,7 @@
         <button id="state-save" type="button">ステート保存</button>
         <button id="state-load" type="button" class="alt" disabled>ステート読込</button>
         <button id="state-delete" type="button" class="alt" disabled>ステート削除</button>
-        <button id="export-saves" type="button" class="alt">バックアップZIPを書き出す</button>
+        <button id="export-saves" type="button" class="alt">通常セーブZIPを書き出す（ステート除外）</button>
       </div>
     </fieldset>
   </details>
@@ -162,16 +162,20 @@
     <div id="log"></div>
   </details>
   </section>
-  <p class="sub"><a href="https://github.com/DomenicoGonnelli/gaemboy-3ds-web">Codice sorgente, GPL v3+</a></p>
+  <p class="sub"><a href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">Codice sorgente, GPL v3+</a></p>
 </dialog>
 <footer id="selection-footer">
   Software libero sotto <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU GPL v3 o successiva</a> ·
-  <a id="source-link" href="https://github.com/DomenicoGonnelli/gaemboy-3ds-web">Codice sorgente</a> ·
+  <a id="source-link" href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">Codice sorgente</a> ·
   basato su <a href="https://github.com/azahar-emu/azahar">Azahar</a>. Non affiliato a Nintendo; nessun gioco, BIOS o chiave incluso.
 </footer>
 <script>
 if ('serviceWorker' in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register('./offline-sw.js').then(async () => {
+  navigator.serviceWorker.register('./offline-sw.js').then(async registration => {
+    const installing = registration.installing;
+    if (installing) installing.addEventListener('statechange', () => {
+      if (installing.state === 'redundant') document.getElementById('offline-status').textContent = '資源保存に失敗しました。通信と空き容量を確認してください。';
+    });
     await navigator.serviceWorker.ready;
     document.getElementById('offline-status').textContent = 'オフライン用データの保存が完了しました。';
     if (!window.crossOriginIsolated && !sessionStorage.getItem('offline-reload')) {

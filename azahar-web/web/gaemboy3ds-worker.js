@@ -11,7 +11,7 @@ const SAVES = '/gaemboy/3ds/saves';
 // its content, so an empty placeholder (no Nintendo code) is enough. Retail games don't need it.
 const DSP_PLACEHOLDER = `${SAVES}/Azahar/sdmc/3ds/dspfirm.cdc`;
 const SYNC_MS = 10000;
-const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
+const MAX_BACKUP_BYTES = 31 * 1024 * 1024;
 const SLOT_COUNT = 3;
 
 const post = (type, data = {}, transfer) => self.postMessage({ type, ...data }, transfer);
@@ -439,7 +439,7 @@ function collectBackupEntries() {
   let bytes = 0;
   const excluded = new Set([
     'web-shader-cache-v1.bin', 'web-shader-cache-v1.bin.tmp',
-    'Azahar/shaders', 'Azahar/cache', 'Azahar/log',
+    'Azahar/shaders', 'Azahar/cache', 'Azahar/log', 'web-states',
   ]);
   function visit(relative) {
     if (excluded.has(relative)) return;
@@ -453,7 +453,7 @@ function collectBackupEntries() {
     } else if (mod.FS.isFile(stat.mode)) {
       if (relative.endsWith('.tmp')) return;
       bytes += stat.size;
-      if (bytes > MAX_BACKUP_BYTES) throw new Error('Backup oltre il limite di 512 MB.');
+      if (bytes > MAX_BACKUP_BYTES) throw new Error('通常セーブの合計が31MBを超えています。ステートはZIPに含めません。');
       if (entries.length >= 65535) throw new Error('Troppi file nel backup.');
       entries.push({ name: relative, data: mod.FS.readFile(absolute), modified: stat.mtime });
     } else {
@@ -528,7 +528,9 @@ async function command(action, data) {
     case 'export-saves': {
       await syncSaves('backup');
       const entries = collectBackupEntries();
-      return { archive: createSaveArchive(entries), files: entries.length };
+      const archive = createSaveArchive(entries);
+      if (archive.size > 32 * 1024 * 1024) throw new Error('ZIPが復元上限32MBを超えています。');
+      return { archive, files: entries.length };
     }
     default:
       throw new Error(`Operazione sconosciuta: ${action}`);
