@@ -1,3 +1,5 @@
+import { parseBackup } from './parse-backup.js';
+let stagedBackup = null;
 // Page side of the GAEMBOY 3DS web POC. The emulator runs in gaemboy3ds-worker.js (+ its pthreads);
 // this page draws frames and writes input through the SharedState struct exported by
 // gaemboy3ds_web.cpp (offsets below must match it), and plays audio through an AudioWorklet.
@@ -249,6 +251,7 @@ function initAudio() {
 // ---------------------------------------------------------------- boot
 function boot(file) {
   if (worker) return;
+  if (/\.cia$/i.test(file.name)) { notice('CIAの直接インストールは未対応です。対応済みとは扱いません。', 'bad'); return; }
   for (const id of ['demo', 'demo3d']) $(id).disabled = true;
   $('pick').disabled = true;
   $('rom-info').textContent = `${file.name} · ${(file.size / 1048576).toFixed(1)} MB · letto in locale, nessun upload`;
@@ -356,10 +359,10 @@ function boot(file) {
   // Ask to keep site storage (saves and the local ROM copy) from being evicted under pressure.
   navigator.storage?.persist?.().catch(() => {});
   if (offscreen) {
-    worker.postMessage({ type: 'boot', file, extraArgs, canvas: offscreen }, [offscreen]);
+    worker.postMessage({ type: 'boot', file, backup: stagedBackup, extraArgs, canvas: offscreen }, [offscreen]);
   } else {
     if (!extraArgs.includes('--sw')) extraArgs.push('--sw');
-    worker.postMessage({ type: 'boot', file, extraArgs });
+    worker.postMessage({ type: 'boot', file, backup: stagedBackup, extraArgs });
   }
 }
 
@@ -1110,3 +1113,15 @@ document.addEventListener('pointerdown', () => {
 const params = new URLSearchParams(location.search);
 if (params.has('mute')) { audioOn = false; $('audio').textContent = 'Audio: off'; }
 if (params.get('demo') !== null) (params.get('demo') === '3d' ? $('demo3d') : $('demo')).click();
+
+$('import-backup').onclick = () => $('backup-file').click();
+$('backup-file').onchange = async event => {
+  try {
+    const file = event.target.files[0]; if (!file) return;
+    if (file.size > 32 * 1024 * 1024) throw new Error('ZIPは32MBまでです。');
+    const bytes = await file.arrayBuffer(); const entries = parseBackup(bytes);
+    if (!confirm(`${entries.length}個のセーブファイルを次回のゲーム起動前に復元します。同名のファイルを上書きします。続けますか？`)) return;
+    stagedBackup = bytes; notice('復元を予約しました。ゲームを選択してください。');
+  } catch (err) { notice(err.message, 'bad'); }
+  event.target.value = '';
+};

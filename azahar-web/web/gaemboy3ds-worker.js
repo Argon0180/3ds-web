@@ -1,3 +1,4 @@
+import { parseBackup } from './parse-backup.js';
 // Hosts the Emscripten module in a dedicated worker so the user's game file can be mounted with
 // WORKERFS: the core reads it lazily (FileReaderSync on slices), nothing is copied into memory or
 // uploaded anywhere. Saves live in IDBFS (IndexedDB) and are flushed periodically.
@@ -549,7 +550,7 @@ async function createWithMemoryRetry(options) {
       const isMemory = err instanceof RangeError || /\bMemory\b|out of memory/i.test(String(err?.stack || err));
       if (!isMemory) throw err;
       if (attempt >= MEMORY_RETRY_MS.length) {
-        throw new Error('Safari non ha concesso la memoria necessaria (1 GB). Chiudi le altre schede, ' +
+        throw new Error('Safari non ha concesso la memoria necessaria. Chiudi le altre schede, ' +
           'chiudi e riapri Safari, poi riprova.');
       }
       logLine(`[gaemboy] allocazione memoria fallita, nuovo tentativo tra ${MEMORY_RETRY_MS[attempt]} ms`);
@@ -589,6 +590,7 @@ self.onmessage = async ({ data }) => {
   const file = data.file;
   const romName = file.name.replace(/[^\w.\- ]/g, '_');
   try {
+    const backupEntries = data.backup ? parseBackup(data.backup) : null;
     gameKey = await fingerprint(file);
     try {
       romMirror = await openRomMirror(file, gameKey);
@@ -610,10 +612,38 @@ self.onmessage = async ({ data }) => {
         ensurePath(FS, SAVES);
         FS.mount(FS.filesystems.IDBFS, {}, SAVES);
         m.addRunDependency('gb3ds-idbfs');
-        FS.syncfs(true, (err) => {
+        FS.syncfs(true, async (err) => {
           if (err) {
             storageError = String(err);
             logLine(`[gaemboy] IDBFS non disponibile: ${err}`);
+          }
+          if (backupEntries) {
+            if (err) { post('error', {message:'保存領域を読み込めないため復元を中止しました。'}); return; }
+            const previous = [];
+            try {
+              // Validate ALL destinations before changing any data.
+              for (const entry of backupEntries) {
+                let path = SAVES;
+                for (const part of entry.name.split('/')) {
+                  path += '/' + part;
+                  if (FS.analyzePath(path).exists && FS.isLink(FS.lstat(path).mode)) throw new Error('リンクを含む復元先は使用できません。');
+                }
+                if (FS.analyzePath(path).exists && !FS.isFile(FS.lstat(path).mode)) throw new Error('復元先がファイルではありません。');
+                previous.push({path, data:FS.analyzePath(path).exists ? FS.readFile(path) : null});
+              }
+              for (let i=0;i<backupEntries.length;i++) {
+                const path=previous[i].path; ensurePath(FS,path.slice(0,path.lastIndexOf('/')));
+                FS.writeFile(path,backupEntries[i].data);
+              }
+              await new Promise((resolve,reject)=>FS.syncfs(false,e=>e?reject(e):resolve()));
+            } catch (error) {
+              for (const item of previous) {
+                if(item.data) FS.writeFile(item.path,item.data);
+                else if(FS.analyzePath(item.path).exists && FS.isFile(FS.lstat(item.path).mode)) FS.unlink(item.path);
+              }
+              await new Promise(resolve=>FS.syncfs(false,resolve));
+              post('error',{message:'復元に失敗したためゲーム起動を中止しました: '+error.message}); return;
+            }
           }
           if (data.dspPlaceholder !== false) {
             try {

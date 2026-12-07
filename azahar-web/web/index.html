@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -15,17 +15,18 @@
 <main>
 <section id="selection-view" aria-labelledby="selection-title">
 <h1 id="selection-title">GAEMBOY 3DS</h1>
-<p class="sub">Scegli un gioco. Resta sul tuo dispositivo, nessun upload.</p>
-<div class="selection-actions">
-  <button id="pick" type="button">Apri ROM…</button><input id="file" type="file">
-  <button id="lib-pick" type="button" class="alt">Scegli cartella giochi…</button><input id="lib-dir" type="file" webkitdirectory multiple>
+<p class="sub">ゲームは端末内で読み込みます。アップロードしません。</p>
+<p id="offline-status" role="status">オフライン用データを準備しています…</p><div class="selection-actions">
+  <button id="pick" type="button">ゲームを開く…</button><input id="file" type="file">
+  <button id="lib-pick" type="button" class="alt">ゲームフォルダーを選択…</button><input id="lib-dir" type="file" webkitdirectory multiple>
 </div>
-<section id="library" aria-label="Libreria giochi" hidden>
-  <h2>Libreria</h2>
+<button id="import-backup" type="button" class="alt">セーブZIPを復元…</button><input id="backup-file" type="file" accept=".zip">
+<section id="library" aria-label="ゲームライブラリ" hidden>
+  <h2>ライブラリ</h2>
   <div id="library-actions">
-    <button id="lib-refresh" type="button" class="alt" disabled>Aggiorna</button>
-    <button id="lib-forget" type="button" class="alt" disabled>Dimentica cartella</button>
-    <input id="lib-filter" type="search" placeholder="Cerca" aria-label="Cerca nella libreria" hidden>
+    <button id="lib-refresh" type="button" class="alt" disabled>更新</button>
+    <button id="lib-forget" type="button" class="alt" disabled>フォルダー登録を解除</button>
+    <input id="lib-filter" type="search" placeholder="検索" aria-label="Cerca nella libreria" hidden>
     <div id="lib-status" role="status" aria-live="polite"></div>
     <ul id="lib-list"></ul>
   </div>
@@ -39,11 +40,11 @@
 <section id="game-view" aria-label="Gioco" hidden>
   <header class="game-header">
     <h1 id="game-title">Gioco</h1>
-    <button id="open-menu" type="button" class="alt" aria-haspopup="dialog" aria-controls="game-menu">Menu</button>
+    <button id="open-menu" type="button" class="alt" aria-haspopup="dialog" aria-controls="game-menu">メニュー</button>
   </header>
   <div class="stage">
     <canvas id="screen" width="400" height="480" tabindex="-1" aria-label="Schermo superiore e inferiore del Nintendo 3DS"></canvas>
-    <p id="game-status" role="status">Caricamento…</p>
+    <p id="game-status" role="status">読込中…</p>
   </div>
   <fieldset id="touch-controls" disabled aria-label="Comandi touch">
     <legend class="sr-only">Comandi touch</legend>
@@ -79,21 +80,21 @@
 </main>
 <dialog id="game-menu" aria-labelledby="menu-title">
   <header class="game-header">
-    <h2 id="menu-title">Menu</h2>
-    <button id="close-menu" type="button" class="alt" autofocus>Chiudi</button>
+    <h2 id="menu-title">メニュー</h2>
+    <button id="close-menu" type="button" class="alt" autofocus>閉じる</button>
   </header>
   <div id="rom-info"></div>
   <div class="menu-actions">
     <button id="audio" type="button" class="alt">Audio: on</button>
     <button id="throttle" type="button" class="alt" disabled>Velocità: 60 fps</button>
-    <button id="save" type="button" class="alt" disabled>Salva ora</button>
-    <button id="back-library" type="button">Cambia gioco</button>
+    <button id="save" type="button" class="alt" disabled>セーブを保存</button>
+    <button id="back-library" type="button">ゲームを変更</button>
   </div>
   <div id="menu-status" role="status"></div>
   <section class="features" aria-label="Funzioni emulatore">
   <div id="feature-status" role="status" aria-live="polite"></div>
   <details>
-    <summary>Stati e backup</summary>
+    <summary>ステートとバックアップ</summary>
     <fieldset id="storage-actions" disabled>
       <label for="state-slot">Slot</label>
       <select id="state-slot">
@@ -102,10 +103,10 @@
         <option value="3">Slot 3 — vuoto</option>
       </select>
       <div class="menu-actions">
-        <button id="state-save" type="button">Salva stato</button>
-        <button id="state-load" type="button" class="alt" disabled>Carica stato</button>
-        <button id="state-delete" type="button" class="alt" disabled>Elimina stato</button>
-        <button id="export-saves" type="button" class="alt">Esporta backup ZIP</button>
+        <button id="state-save" type="button">ステート保存</button>
+        <button id="state-load" type="button" class="alt" disabled>ステート読込</button>
+        <button id="state-delete" type="button" class="alt" disabled>ステート削除</button>
+        <button id="export-saves" type="button" class="alt">バックアップZIPを書き出す</button>
       </div>
     </fieldset>
   </details>
@@ -136,8 +137,8 @@
     </fieldset>
   </details>
   <details>
-    <summary>Avanzate</summary>
-    <button id="dl-log" type="button" class="alt">Scarica log</button>
+    <summary>詳細情報</summary>
+    <button id="dl-log" type="button" class="alt">ログを書き出す</button>
     <table>
       <tr><td>Stato</td><td id="s-status">—</td></tr>
       <tr><td>Renderer</td><td id="s-renderer">—</td></tr>
@@ -169,17 +170,15 @@
   basato su <a href="https://github.com/azahar-emu/azahar">Azahar</a>. Non affiliato a Nintendo; nessun gioco, BIOS o chiave incluso.
 </footer>
 <script>
-  // Static hosts without COOP/COEP headers: let coi-sw.js add them, then reload once under its control.
-  if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./coi-sw.js').then(() => {
-      if (!navigator.serviceWorker.controller && !sessionStorage.getItem('coi-reload')) {
-        sessionStorage.setItem('coi-reload', '1');
-        navigator.serviceWorker.ready.then(() => location.reload());
-      }
-    }).catch((err) => console.warn('coi-sw registration failed', err));
-  } else {
-    sessionStorage.removeItem('coi-reload');
-  }
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('./offline-sw.js').then(async () => {
+    await navigator.serviceWorker.ready;
+    document.getElementById('offline-status').textContent = 'オフライン用データの保存が完了しました。';
+    if (!window.crossOriginIsolated && !sessionStorage.getItem('offline-reload')) {
+      sessionStorage.setItem('offline-reload','1'); location.reload();
+    }
+  }).catch(() => { document.getElementById('offline-status').textContent = 'オフライン準備に失敗しました。通信と空き容量を確認してください。'; });
+}
 </script>
 <script type="module" src="./gaemboy3ds-page.js?v=26"></script>
 </body>

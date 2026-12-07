@@ -1,0 +1,21 @@
+{
+  "name": "3ds-web",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-08",
+  "workers_dev": true,
+  "assets": {
+    "directory": "azahar-web/dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "3ds-web-metadata",
+      "database_id": "REPLACE_WITH_FREE_ACCOUNT_DATABASE_ID",
+      "migrations_dir": "cloudflare/migrations"
+    }
+  ]
+}

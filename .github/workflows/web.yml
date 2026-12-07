@@ -1,7 +1,7 @@
 name: WebAssembly build
 on:
   push:
-    branches: [web-bootstrap]
+    branches: [web-bootstrap, fix-offline-free]
   workflow_dispatch:
 permissions:
   contents: read

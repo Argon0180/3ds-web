@@ -41,3 +41,13 @@ for path in dist.rglob('*'):
     if path.suffix.lower() in {'.3ds', '.3dsx', '.cci', '.cxi', '.cia', '.app', '.elf'}:
         raise RuntimeError(f'Unexpected game data in publication: {path}')
 print(json.dumps(record, indent=2))
+
+# Static Assets Free plan upload gates and offline precache manifest.
+files=[p for p in dist.rglob('*') if p.is_file()]
+if len(files)>19000: raise RuntimeError('Static asset count exceeds safety margin')
+for p in files:
+    if p.stat().st_size>25*1024*1024: raise RuntimeError(f'Cloudflare asset exceeds 25 MiB: {p}')
+sw=dist/'offline-sw.js'
+sw.write_text(sw.read_text().replace('__BUILD_VERSION__',record['frontend_commit']),encoding='utf8')
+assets=[p.name for p in dist.iterdir() if p.is_file() and p.suffix in {'.html','.js','.css','.wasm'} and p.name!='offline-sw.js']
+(dist/'offline-assets.json').write_text(json.dumps(assets),encoding='utf8')
