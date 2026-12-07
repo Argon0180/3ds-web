@@ -1,0 +1,46 @@
+name: WebAssembly build
+on:
+  push:
+    branches: [web-bootstrap]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EMSDK: ${{ github.workspace }}/emsdk
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test local file, archive and input handling
+        run: node --test azahar-web/tests/*.test.mjs
+      - name: Install pinned Emscripten
+        run: |
+          git clone --depth 1 --branch 6.0.0 https://github.com/emscripten-core/emsdk.git "$EMSDK"
+          test "$(git -C "$EMSDK" rev-parse HEAD)" = d223ae73c6998296e3ab27cf81dc2c2c9fd383de
+          "$EMSDK/emsdk" install 6.0.0
+          "$EMSDK/emsdk" activate 6.0.0
+      - name: Fetch pinned Azahar and apply web port
+        run: bash azahar-web/scripts/fetch-azahar-full.sh
+      - name: Build real emulator core
+        run: bash azahar-web/scripts/build.sh
+      - name: Collect provenance and license notices
+        run: python3 scripts/package-web.py
+      - name: Validate WebAssembly binary
+        run: node -e "const b=require('fs').readFileSync('azahar-web/dist/gaemboy3ds.wasm');if(!WebAssembly.validate(b))process.exit(1);console.log('Valid WASM:',b.length,'bytes')"
+      - name: Upload browser build
+        uses: actions/upload-artifact@v7
+        with:
+          name: 3ds-web-build
+          path: azahar-web/dist/
+          if-no-files-found: error
+          retention-days: 30

@@ -39,7 +39,8 @@ if [ ! -f "$BUILD/CMakeCache.txt" ] || [ "${1:-}" = "--reconfigure" ] || [ -n "$
     -DGAEMBOY3DS_LINK_FLAGS="$LINK_FLAGS"
 fi
 
-make -C "$BUILD" -j"$(sysctl -n hw.ncpu)" gaemboy3ds
+if command -v nproc >/dev/null 2>&1; then JOBS=$(nproc); else JOBS=$(sysctl -n hw.ncpu); fi
+cmake --build "$BUILD" --parallel "$JOBS" --target gaemboy3ds
 
 mkdir -p "$DIST"
 cp "$BUILD"/bin/Release/gaemboy3ds.js "$BUILD"/bin/Release/gaemboy3ds.wasm "$DIST"/
