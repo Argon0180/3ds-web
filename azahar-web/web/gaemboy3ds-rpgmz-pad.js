@@ -19,6 +19,13 @@
 //   buttons) reads as the default buttons with its places kept; anything unreadable reads as the
 //   defaults.
 export const PC_LAYOUT_KEY = 'gb3ds-touch-layout-pc-v1';
+// One layout per PC game ({ "lib:<library id>" | "lan:<PC game id>": layout }). A game without its
+// own layout uses the one in PC_LAYOUT_KEY (the layout shared by every PC game until this version,
+// kept as the start layout of the games not adjusted yet). A separate key, so a page of an older
+// version still open somewhere, which rewrites PC_LAYOUT_KEY, never drops the per-game layouts.
+export const PC_GAMES_KEY = 'gb3ds-touch-layout-pc-games-v1';
+export const GAME_KEY_RE = /^(lib|lan):[A-Za-z0-9_.-]{1,40}$/;
+export const MAX_GAME_LAYOUTS = 500;
 export const LAYOUT_VERSION = 2;
 export const SCALE_MIN = 0.6;
 export const SCALE_MAX = 1.6;
@@ -49,6 +56,10 @@ export function unitOf(w, h, safe = { top: 0, bottom: 0 }) {
 // The menu button (≡ of rpgmz.html): placed by CSS like the 3DS play screen's menu button; the
 // layout only keeps the user's offset ({x, y} in screen fractions) and size, per orientation.
 export const MENU = { id: 'menu', name: 'メニューボタン' };
+// The home button (＜ of rpgmz.html): the 3DS play screen's back button, at the left end of the
+// same top bar; adjusted the same way as the menu button.
+export const HOME = { id: 'home', name: 'ホームボタン' };
+const FIXED_IDS = new Set([MENU.id, HOME.id]);
 
 // MZ Input names with display names (Input.keyMapper and Input.gamepadMapper of rmmz_core.js).
 // Names a plugin adds to keyMapper are offered too, under their own name (see inputChoices).
@@ -168,7 +179,7 @@ export function defaultLabel(key) {
 export function normalizeButtons(list) {
   if (!Array.isArray(list)) return null;
   const out = [];
-  const seen = new Set([DPAD.id, MENU.id]);
+  const seen = new Set([DPAD.id, ...FIXED_IDS]);
   for (const b of list) {
     if (out.length >= MAX_BUTTONS) break;
     if (!isObject(b) || typeof b.id !== 'string' || !ID_RE.test(b.id) || seen.has(b.id)) continue;
@@ -199,7 +210,7 @@ export function normalizePcLayout(input) {
     const list = normalizeButtons(data.buttons);
     if (list && !sameButtons(list, DEFAULT_BUTTONS)) buttons = out.buttons = list;
   }
-  const ids = [DPAD.id, MENU.id, ...buttons.map((b) => b.id)];
+  const ids = [DPAD.id, ...FIXED_IDS, ...buttons.map((b) => b.id)];
   for (const o of ORIENTATIONS) {
     const src = isObject(data[o]) ? data[o] : {};
     const items = {};
@@ -216,15 +227,49 @@ export function normalizePcLayout(input) {
   return out;
 }
 
-export function loadPcLayout(storage = globalThis.localStorage) {
-  try { return normalizePcLayout(storage?.getItem(PC_LAYOUT_KEY) || null); } catch { return normalizePcLayout(null); }
+// The per-game layouts as stored (invalid entries dropped).
+export function readGameLayouts(storage = globalThis.localStorage) {
+  let data = null;
+  try { data = JSON.parse(storage?.getItem(PC_GAMES_KEY) || 'null'); } catch { data = null; }
+  const out = {};
+  if (!isObject(data)) return out;
+  for (const [key, value] of Object.entries(data)) {
+    if (GAME_KEY_RE.test(key) && isObject(value)) out[key] = value;
+  }
+  return out;
+}
+export const hasGameLayout = (gameKey, storage = globalThis.localStorage) =>
+  !!gameKey && Object.hasOwn(readGameLayouts(storage), gameKey);
+
+// gameKey: the game's own layout, or the shared start layout when it has none yet. Without a
+// gameKey: the shared start layout.
+export function loadPcLayout(storage = globalThis.localStorage, gameKey = '') {
+  try {
+    if (gameKey && GAME_KEY_RE.test(gameKey)) {
+      const own = readGameLayouts(storage)[gameKey];
+      if (own) return normalizePcLayout(own);
+    }
+    return normalizePcLayout(storage?.getItem(PC_LAYOUT_KEY) || null);
+  } catch { return normalizePcLayout(null); }
 }
 
-// defaultVisible: what "visible" means when not stored (touch screen or not).
-export function savePcLayout(layout, defaultVisible = true, storage = globalThis.localStorage) {
+// defaultVisible: what "visible" means when not stored (touch screen or not). With a gameKey the
+// layout is the game's own (stored even when it is all defaults, so a reset game stays reset);
+// without one it becomes the shared start layout of the games not adjusted yet.
+export function savePcLayout(layout, defaultVisible = true, storage = globalThis.localStorage, gameKey = '') {
   const clean = normalizePcLayout({ ...layout, version: LAYOUT_VERSION });
   if (clean.visible === defaultVisible) delete clean.visible;
   try {
+    if (gameKey) {
+      if (!GAME_KEY_RE.test(gameKey)) return false;
+      const games = readGameLayouts(storage);
+      delete games[gameKey]; // most recent last: the oldest go first past MAX_GAME_LAYOUTS
+      games[gameKey] = clean;
+      const keys = Object.keys(games);
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_GAME_LAYOUTS))) delete games[old];
+      storage.setItem(PC_GAMES_KEY, JSON.stringify(games));
+      return true;
+    }
     if (Object.keys(clean).length > 1) storage.setItem(PC_LAYOUT_KEY, JSON.stringify(clean));
     else storage.removeItem(PC_LAYOUT_KEY);
     return true;
@@ -262,7 +307,7 @@ export function placeOf(layout, id, w, h, label = buttonsOf(layout).find((b) => 
 export function addButton(layout, { key = { input: 'ok' }, label, id } = {}) {
   const buttons = buttonsOf(layout);
   if (buttons.length >= MAX_BUTTONS) return { layout, id: null };
-  const used = new Set([DPAD.id, MENU.id, ...buttons.map((b) => b.id)]);
+  const used = new Set([DPAD.id, ...FIXED_IDS, ...buttons.map((b) => b.id)]);
   let n = buttons.length + 1;
   while (!id || used.has(id)) id = `b${n++}`;
   const next = { ...layout, buttons: [...buttons, { id, label: label || defaultLabel(key), key }] };
@@ -275,7 +320,7 @@ export function addButton(layout, { key = { input: 'ok' }, label, id } = {}) {
 }
 
 export function removeButton(layout, id) {
-  if (id === DPAD.id || id === MENU.id) return normalizePcLayout(layout);
+  if (id === DPAD.id || FIXED_IDS.has(id)) return normalizePcLayout(layout);
   const next = { ...layout, buttons: buttonsOf(layout).filter((b) => b.id !== id) };
   for (const o of ORIENTATIONS) {
     if (!layout[o]) continue;
@@ -323,17 +368,18 @@ export function heldNames(key, input) {
 
 // ---------------------------------------------------------------- page side
 // getWindow: returns the game's window (or null before it is loaded).
-// CSS for the menu button's user offset and size (like the 3DS layout editor: translate + scale).
-export function menuStyle(layout, w, h) {
-  const v = layout[orientationOf(w, h)]?.[MENU.id];
+// CSS for the menu or home button's user offset and size (like the 3DS layout editor: translate + scale).
+export function menuStyle(layout, w, h, id = MENU.id) {
+  const v = layout[orientationOf(w, h)]?.[id];
   return {
     translate: v && (v.x || v.y) ? `${(v.x * w).toFixed(1)}px ${(v.y * h).toFixed(1)}px` : '',
     scale: v && v.s !== 1 ? String(v.s) : '',
   };
 }
 
-export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(pointer: coarse)').matches, onChange = () => {} }) {
-  let layout = loadPcLayout();
+export function initPcPad({ root, menu = null, home = null, gameKey = '', getWindow, coarse = matchMedia('(pointer: coarse)').matches, onChange = () => {} }) {
+  let layout = loadPcLayout(globalThis.localStorage, gameKey);
+  const fixed = new Map([[MENU.id, menu], [HOME.id, home]].filter(([, el]) => el));
   let editing = false;
   let selected = null;
   const held = new Map(); // pointerId -> { names: Set, key?, el }
@@ -427,15 +473,15 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
     el.addEventListener('lostpointercapture', up);
     el.addEventListener('contextmenu', (event) => event.preventDefault());
   }
-  // The menu button: opens the menu normally (the page's click handler), moved while adjusting.
-  if (menu) {
-    menu.addEventListener('pointerdown', (event) => {
+  // The menu and home buttons: do their job normally (the page's click handlers), moved while adjusting.
+  for (const [id, el] of fixed) {
+    el.addEventListener('pointerdown', (event) => {
       if (!editing) return;
       event.preventDefault();
-      try { menu.setPointerCapture?.(event.pointerId); } catch { /* pointer already gone */ }
-      startDrag(MENU.id, menu, event);
+      try { el.setPointerCapture?.(event.pointerId); } catch { /* pointer already gone */ }
+      startDrag(id, el, event);
     });
-    menu.addEventListener('click', (event) => { if (editing) event.stopImmediatePropagation(); }, true);
+    el.addEventListener('click', (event) => { if (editing) event.stopImmediatePropagation(); }, true);
   }
   function rebuild() {
     releaseAll();
@@ -467,18 +513,18 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
   function endDrag() {
     if (!drag) return;
     drag.el.removeEventListener('pointermove', onDrag);
-    if (drag.id === MENU.id) {
-      // keep the menu button on the screen
-      const r = menu.getBoundingClientRect();
+    if (fixed.has(drag.id)) {
+      // keep the menu / home button on the screen
+      const r = drag.el.getBoundingClientRect();
       const dx = r.left < 0 ? -r.left : r.right > drag.w ? drag.w - r.right : 0;
       const dy = r.top < 0 ? -r.top : r.bottom > drag.h ? drag.h - r.bottom : 0;
-      const v = layout[drag.o][MENU.id];
-      if (dx || dy) layout[drag.o] = { ...layout[drag.o], [MENU.id]: { ...v, x: v.x + dx / drag.w, y: v.y + dy / drag.h } };
+      const v = layout[drag.o][drag.id];
+      if (dx || dy) layout[drag.o] = { ...layout[drag.o], [drag.id]: { ...v, x: v.x + dx / drag.w, y: v.y + dy / drag.h } };
     }
     drag = null;
     commit(normalizePcLayout(layout));
   }
-  function save() { savePcLayout(layout, coarse); }
+  function save() { savePcLayout(layout, coarse, globalThis.localStorage, gameKey); }
   // Stores a changed layout; rebuilds the buttons when their set or labels changed.
   function commit(next, rebuildButtons = false) {
     layout = next;
@@ -486,7 +532,7 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
     if (rebuildButtons) rebuild(); else apply();
     notify();
   }
-  const definition = (id) => (id === DPAD.id ? DPAD : id === MENU.id ? MENU : buttonsOf(layout).find((b) => b.id === id) || null);
+  const definition = (id) => (id === DPAD.id ? DPAD : id === MENU.id ? MENU : id === HOME.id ? HOME : buttonsOf(layout).find((b) => b.id === id) || null);
   function notify() {
     onChange({ editing, selected, button: selected ? definition(selected) : null, scale: scaleOf(selected),
       dpadVisible: layout.dpadVisible !== false, count: buttonsOf(layout).length });
@@ -494,7 +540,7 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
   function select(id) {
     selected = id;
     for (const [k, el] of elements) el.classList.toggle('selected', editing && k === id);
-    menu?.classList.toggle('selected', editing && id === MENU.id);
+    for (const [k, el] of fixed) el.classList.toggle('selected', editing && k === id);
     notify();
   }
   const scaleOf = (id) => (id ? layout[orientationOf(innerWidth, innerHeight)]?.[id]?.s ?? 1 : 1);
@@ -522,10 +568,10 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
       else el.style.fontSize = `${Math.round(Math.min(Math.min(p.width, p.height) * 0.4, (p.width * 0.8) / chars))}px`;
       el.classList.toggle('selected', editing && id === selected);
     }
-    if (menu) {
-      Object.assign(menu.style, menuStyle(layout, w, h));
-      menu.classList.toggle('editing', editing);
-      menu.classList.toggle('selected', editing && selected === MENU.id);
+    for (const [id, el] of fixed) {
+      Object.assign(el.style, menuStyle(layout, w, h, id));
+      el.classList.toggle('editing', editing);
+      el.classList.toggle('selected', editing && selected === id);
     }
   }
   addEventListener('resize', () => { releaseAll(); apply(); notify(); });
@@ -560,12 +606,12 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
       return r.id;
     },
     remove(id = selected) {
-      if (!id || id === DPAD.id || id === MENU.id) return;
+      if (!id || id === DPAD.id || FIXED_IDS.has(id)) return;
       commit(removeButton(layout, id), true);
       select(buttonsOf(layout)[0]?.id || DPAD.id);
     },
     update(id, changes) {
-      if (!id || id === DPAD.id || id === MENU.id) return;
+      if (!id || id === DPAD.id || FIXED_IDS.has(id)) return;
       commit(updateButton(layout, id, changes), true);
       select(id);
     },
@@ -574,6 +620,8 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
       if (on) delete next.dpadVisible; else next.dpadVisible = false;
       commit(normalizePcLayout(next));
     },
+    // This game's layout becomes the start layout of the PC games not adjusted yet.
+    makeDefault() { return savePcLayout(layout, coarse, globalThis.localStorage); },
     reset() { commit(resetLayout(layout), true); select(buttonsOf(layout)[0]?.id || DPAD.id); },
     inputChoices: () => inputChoices(gameInput()),
     releaseAll,

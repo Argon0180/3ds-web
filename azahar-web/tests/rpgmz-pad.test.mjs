@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addButton, buttonsOf, DEFAULT_BUTTONS, DPAD, DPAD_DIRS, heldNames, inputChoices, KEYBOARD_KEYS, loadPcLayout, MAX_BUTTONS,
-  MENU, menuStyle, normalizePcLayout, unitOf, PC_LAYOUT_KEY, placeOf, removeButton, resetLayout, savePcLayout, updateButton,
+  GAME_KEY_RE, HOME, MENU, menuStyle, hasGameLayout, MAX_GAME_LAYOUTS, normalizePcLayout, PC_GAMES_KEY, readGameLayouts, unitOf, PC_LAYOUT_KEY, placeOf, removeButton, resetLayout, savePcLayout, updateButton,
 } from '../web/gaemboy3ds-rpgmz-pad.js';
 
 const BUTTON_IDS = [DPAD.id, ...DEFAULT_BUTTONS.map((b) => b.id)];
@@ -259,7 +259,7 @@ test('menu button: same place, size and look as the 3DS menu button', () => {
   assert.match(ui, /grid-template-columns: 44px 1fr 44px; align-items: center;\s+height: 40px; background: #212327; border-radius: 12px; padding: 0 2px;/);
   assert.match(ui, /body\.playing main \{[^}]*max-width: 560px/);
   assert.match(ui, /padding: var\(--play-top\) max\(8px, var\(--safe-right\)\)\s+max\(6px, var\(--safe-bottom\)\) max\(8px, var\(--safe-left\)\)/);
-  const rule = page.match(/#menu-btn \{[^}]*\}/)[0];
+  const rule = page.match(/#menu-btn, #home-btn \{[^}]*\}/)[0] + page.match(/#menu-btn \{[^}]*\}/)[0];
   for (const part of ['top: calc(var(--safe-top) + 12px)', 'width: 44px; height: 40px', 'background: #212327',
     'calc((100vw - max(8px, var(--safe-left)) + max(8px, var(--safe-right))) / 2 - 278px)', 'calc(max(8px, var(--safe-right)) + 2px)']) {
     assert.ok(rule.includes(part), part);
@@ -316,4 +316,91 @@ test('stored layouts from before the menu button read the same (nothing erased)'
     portrait: { dpad: { x: 0.02, y: 0, s: 0.9 } } };
   const storage = memoryStorage({ [PC_LAYOUT_KEY]: JSON.stringify(stored) });
   assert.deepEqual(loadPcLayout(storage), stored);
+});
+
+// The home button (＜): the 3DS back button at the left end of the same bar.
+function homeRect(w, h, safe = { top: 0, left: 0, right: 0 }) {
+  const L = Math.max(8, safe.left), R = Math.max(8, safe.right);
+  return { left: Math.max(L + 2, (w + L - R) / 2 - 278), top: safe.top + 12, width: 44, height: 40 };
+}
+
+test('home button: the 3DS back button (place, size, icon, confirmation) and apart from the virtual buttons', () => {
+  const read = (file) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8');
+  const page = read('rpgmz.html');
+  const html = read('index.html');
+  const ui = read('gaemboy3ds-ui.css');
+  const js = read('gaemboy3ds-rpgmz-page.js');
+  const ds = read('gaemboy3ds-page.js');
+  // 3DS: ＜ first in the 44px | 1fr | 44px bar, a confirmation before leaving
+  assert.match(html, /<header class="game-header">\s*<button id="leave-game" type="button" class="bar-button" data-adjust="back"[^>]*><svg><use href="#i-back"\/><\/svg><\/button>/);
+  assert.match(ui, /grid-template-columns: 44px 1fr 44px/);
+  assert.match(ds, /\$\('leave-game'\)\.onclick = \(\) => \$\('back-library'\)\.click\(\);/);
+  assert.match(ds, /if \(!confirm\('ライブラリに戻りますか？ ゲーム内でセーブしていない進行/);
+  // PC
+  const symbol = (src) => src.match(/<symbol id="i-back"[^>]*>.*?<\/symbol>/)[0];
+  assert.equal(symbol(page), symbol(html));
+  assert.match(page, /<button id="home-btn" type="button" aria-label="ホームへ戻る" hidden><svg><use href="#i-back"\/><\/svg><\/button>/);
+  assert.match(page, /#home-btn \{ left: max\(calc\(max\(8px, var\(--safe-left\)\) \+ 2px\),\s+calc\(\(100vw \+ max\(8px, var\(--safe-left\)\) - max\(8px, var\(--safe-right\)\)\) \/ 2 - 278px\)\); \}/);
+  assert.match(js, /function goHome\(\) \{\s+if \(confirm\(`\$\{lan \? 'ゲーム一覧' : 'ホーム'\}に戻りますか？ ゲーム内でセーブしていない進行は失われます。`\)\) location\.href = home;/);
+  assert.match(js, /\$\('home-btn'\)\.onclick = \(\) => \{ pad\?\.releaseAll\(\); goHome\(\); \};/);
+  assert.deepEqual(homeRect(393, 852), { left: 10, top: 12, width: 44, height: 40 });
+  assert.deepEqual(homeRect(852, 393), { left: 148, top: 12, width: 44, height: 40 });
+  const layout = normalizePcLayout(null);
+  for (const [w, h] of [[393, 852], [852, 393], [375, 667], [430, 932], [932, 430]]) {
+    const o = w >= h ? 'landscape' : 'portrait';
+    for (const safe of [undefined, SAFE[o]]) {
+      for (const id of BUTTON_IDS) assert.ok(!overlap2(homeRect(w, h, safe), placeOf(layout, id, w, h)), `${w}x${h} home vs ${id}`);
+    }
+  }
+  // adjusted like the menu button, never a removable button
+  const moved = normalizePcLayout({ landscape: { [HOME.id]: { x: 0.05, y: 0.1, s: 1.1 } } });
+  assert.deepEqual(menuStyle(moved, 852, 393, HOME.id), { translate: '42.6px 39.3px', scale: '1.1' });
+  assert.deepEqual(removeButton(moved, HOME.id).landscape.home, { x: 0.05, y: 0.1, s: 1.1 });
+  assert.ok(!buttonsOf(addButton(moved, { id: HOME.id }).layout).some((b) => b.id === HOME.id));
+});
+
+test('PC layouts are kept per game; the old shared layout is the start layout; the 3DS layout stays shared', () => {
+  const shared = { version: 2, landscape: { ok: { x: 0.01, y: 0, s: 1.2 } },
+    buttons: [...DEFAULT_BUTTONS, { id: 'b6', label: 'メニュー', key: { input: 'menu' } }] };
+  const ds = '{"items":{"A":{"x":0.1,"y":0,"s":1}}}';
+  const storage = memoryStorage({ [PC_LAYOUT_KEY]: JSON.stringify(shared), [LAYOUT_KEY]: ds });
+  const A = 'lib:0123456789abcdef', B = 'lan:tsuma';
+  // not adjusted yet: both start from the shared layout (the old one, kept as it was)
+  assert.deepEqual(loadPcLayout(storage, A), shared);
+  assert.deepEqual(loadPcLayout(storage, B), shared);
+  assert.equal(hasGameLayout(A, storage), false);
+  // A is adjusted: B does not change, nor the shared layout, nor the 3DS layout
+  const a = removeButton(normalizePcLayout({ ...loadPcLayout(storage, A), portrait: { dpad: { x: 0.1, y: -0.05, s: 1.3 } } }), 'b6');
+  assert.equal(savePcLayout(a, true, storage, A), true);
+  assert.deepEqual(loadPcLayout(storage, A), a);
+  assert.equal(buttonsOf(loadPcLayout(storage, A)).length, 5);
+  assert.deepEqual(loadPcLayout(storage, B), shared);
+  assert.equal(buttonsOf(loadPcLayout(storage, B)).length, 6);
+  assert.equal(storage.map.get(PC_LAYOUT_KEY), JSON.stringify(shared));
+  assert.equal(storage.map.get(LAYOUT_KEY), ds);
+  assert.deepEqual(Object.keys(JSON.parse(storage.map.get(PC_GAMES_KEY))), [A]);
+  // a game reset to the defaults stays at the defaults (not back to the shared layout)
+  savePcLayout(resetLayout(loadPcLayout(storage, B)), true, storage, B);
+  assert.deepEqual(loadPcLayout(storage, B), { version: 2 });
+  // "この配置を他のPC作品の初期値にする": the shared start layout only; adjusted games keep theirs
+  savePcLayout(a, true, storage);
+  assert.deepEqual(loadPcLayout(storage, 'lib:fedcba9876543210'), a);
+  assert.deepEqual(loadPcLayout(storage, B), { version: 2 });
+  // bad keys and broken data
+  assert.equal(savePcLayout(a, true, storage, 'x:../../evil'), false);
+  for (const k of ['lib:', 'lan:a b', 'evil:x', 'lib:' + 'a'.repeat(41)]) assert.equal(GAME_KEY_RE.test(k), false, k);
+  storage.map.set(PC_GAMES_KEY, '{"lib:abc":{"version":2},"bad key":{},"lan:x":5}');
+  assert.deepEqual(readGameLayouts(storage), { 'lib:abc': { version: 2 } });
+  storage.map.set(PC_GAMES_KEY, '{broken');
+  assert.deepEqual(loadPcLayout(storage, A), a, 'broken per-game data reads as the shared start layout');
+});
+
+test('per-game layouts: at most MAX_GAME_LAYOUTS kept, the least recently saved go first', () => {
+  const storage = memoryStorage();
+  for (let i = 0; i < MAX_GAME_LAYOUTS + 3; i++) savePcLayout({ version: 2, dpadVisible: false }, true, storage, `lan:g${i}`);
+  savePcLayout({ version: 2 }, true, storage, 'lan:g3'); // saved again: now the most recent
+  const keys = Object.keys(readGameLayouts(storage));
+  assert.equal(keys.length, MAX_GAME_LAYOUTS);
+  assert.deepEqual(keys.slice(0, 2), ['lan:g4', 'lan:g5']);
+  assert.equal(keys.at(-1), 'lan:g3');
 });

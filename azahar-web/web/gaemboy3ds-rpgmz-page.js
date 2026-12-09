@@ -7,7 +7,7 @@
 // (games/<id>/...) and its saves are kept there; no Service Worker.
 import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
 import { fetchLanGames, LAN_ID_RE, loadLanAddress, loadLanToken, OFFLINE_TEXT, syncWorkerConfig } from './gaemboy3ds-lan.js?v=26';
-import { DPAD, MENU, initPcPad, KEYBOARD_KEYS, keyLabel } from './gaemboy3ds-rpgmz-pad.js?v=26';
+import { DPAD, HOME, MENU, initPcPad, KEYBOARD_KEYS, keyLabel } from './gaemboy3ds-rpgmz-pad.js?v=26';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('game');
@@ -18,6 +18,8 @@ const id = params.get('id') || '';
 const lan = params.get('lan') || '';
 const pc = params.get('pc') || '';
 const home = lan ? '/' : './';
+// The virtual buttons' layout is kept per game: the library id, or the id of the PC's game.
+const gameKey = id ? `lib:${id}` : pc ? `lan:${pc}` : lan ? `lan:${lan}` : '';
 const base = new URL('./', location.href).href;
 
 function show(text, html = false) {
@@ -87,6 +89,7 @@ async function mainLan() {
   frame.hidden = false;
   frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
   $('menu-btn').hidden = false;
+  $('home-btn').hidden = false;
   startPad();
   hint();
 }
@@ -122,6 +125,7 @@ async function mainPc() {
   frame.hidden = false;
   frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
   $('menu-btn').hidden = false;
+  $('home-btn').hidden = false;
   startPad();
   hint();
 }
@@ -145,6 +149,7 @@ async function main() {
   frame.hidden = false;
   frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
   $('menu-btn').hidden = false;
+  $('home-btn').hidden = false;
   startPad();
   hint();
 }
@@ -184,11 +189,13 @@ function startPad() {
   pad = initPcPad({
     root: $('pad'),
     menu: $('menu-btn'),
+    home: $('home-btn'),
+    gameKey,
     getWindow: () => frame.contentWindow,
     onChange: ({ editing, selected, button, scale, dpadVisible }) => {
       $('pad-editor').hidden = !editing;
       if (!editing) { stopCapture(); return; }
-      const isDpad = selected === DPAD.id || selected === MENU.id;
+      const isDpad = [DPAD.id, MENU.id, HOME.id].includes(selected);
       $('pad-editor-name').textContent = isDpad ? button.name : button ? `「${button.label}」` : '';
       $('pad-scale').value = String(Math.round(scale * 100));
       $('pad-scale-value').textContent = `${Math.round(scale * 100)}%`;
@@ -237,8 +244,16 @@ $('pad-key').onchange = (event) => {
 
 $('menu-btn').onclick = () => { pad?.releaseAll(); $('import-result').textContent = ''; menu.showModal(); };
 $('menu-close').onclick = () => { menu.close(); frame.focus(); };
-$('menu-home').onclick = () => {
-  if (confirm('ホームへ戻ります。セーブしていない進行は失われます。よろしいですか？')) location.href = home;
+// Like the 3DS play screen's back button: a confirmation, then home.
+function goHome() {
+  if (confirm(`${lan ? 'ゲーム一覧' : 'ホーム'}に戻りますか？ ゲーム内でセーブしていない進行は失われます。`)) location.href = home;
+}
+$('menu-home').onclick = goHome;
+$('home-btn').onclick = () => { pad?.releaseAll(); goHome(); };
+$('pad-default').onclick = () => {
+  if (confirm('この作品のボタンの数・ラベル・キーと配置を、まだ調整していないPC作品の初期値にします（調整済みの作品は変わりません）。')) {
+    alert(pad?.makeDefault() ? '初期値にしました。' : '保存できませんでした。');
+  }
 };
 $('menu-reload').onclick = () => {
   if (!confirm('ゲームを最初（タイトル画面）から読み込み直します。セーブしていない進行は失われます。')) return;

@@ -19,15 +19,18 @@
      the right end of the 40 px top bar, at the safe area + 12 px; the bar is at most 560 px wide and
      centred between max(8px, safe area) side paddings, with 2 px inside padding). The user's offset
      and size from the adjust mode come as translate/scale (gaemboy3ds-rpgmz-pad.js). */
-  #menu-btn { position: fixed; z-index: 3; box-sizing: border-box; top: calc(var(--safe-top) + 12px);
-    right: max(calc(max(8px, var(--safe-right)) + 2px),
-      calc((100vw - max(8px, var(--safe-left)) + max(8px, var(--safe-right))) / 2 - 278px));
+  /* The home button: the 3DS back button (＜) at the left end of the same bar. */
+  #home-btn { left: max(calc(max(8px, var(--safe-left)) + 2px),
+      calc((100vw + max(8px, var(--safe-left)) - max(8px, var(--safe-right))) / 2 - 278px)); }
+  #menu-btn { right: max(calc(max(8px, var(--safe-right)) + 2px),
+      calc((100vw - max(8px, var(--safe-left)) + max(8px, var(--safe-right))) / 2 - 278px)); }
+  #menu-btn, #home-btn { position: fixed; z-index: 3; box-sizing: border-box; top: calc(var(--safe-top) + 12px);
     width: 44px; height: 40px; padding: 0; margin: 0; border: 0; border-radius: 12px; background: #212327; color: #f2f3f5;
     display: grid; place-items: center; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
-  #menu-btn:active { background: #2d3037; }
-  #menu-btn[hidden] { display: none; }
-  #menu-btn.editing { outline: 1.5px dashed #ffd25e99; outline-offset: 2px; cursor: move; }
-  #menu-btn.editing.selected { outline: 2px solid #ffd25e; }
+  #menu-btn:active, #home-btn:active { background: #2d3037; }
+  #menu-btn[hidden], #home-btn[hidden] { display: none; }
+  #menu-btn.editing, #home-btn.editing { outline: 1.5px dashed #ffd25e99; outline-offset: 2px; cursor: move; }
+  #menu-btn.editing.selected, #home-btn.editing.selected { outline: 2px solid #ffd25e; }
   svg { width: 24px; height: 24px; flex: none; }
   #message { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
     text-align: center; z-index: 2; }
@@ -122,11 +125,13 @@
   <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 3.6l.9 4.6a2.6 2.6 0 0 1-4.5 2.2L15.5 15h-7l-1.8 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-4.6A4.5 4.5 0 0 1 7.5 7zM7.5 9.8v3.4M5.8 11.5h3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="15.6" cy="10.6" r=".9" fill="currentColor"/><circle cx="17.6" cy="12.4" r=".9" fill="currentColor"/></symbol>
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5.5 6.5 6.5L9 18.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5.5 8.5 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></symbol>
 </svg>
 <iframe id="game" title="ゲーム" allow="autoplay; fullscreen; gamepad" hidden></iframe>
 <div id="message" role="status">準備しています…</div>
 <div id="hint" hidden>横向きにすると大きく表示されます</div>
+<button id="home-btn" type="button" aria-label="ホームへ戻る" hidden><svg><use href="#i-back"/></svg></button>
 <button id="menu-btn" type="button" aria-haspopup="dialog" aria-controls="menu" aria-label="メニュー" hidden><svg><use href="#i-more"/></svg></button>
 <div id="pad" hidden></div>
 <div id="pad-editor" hidden role="dialog" aria-label="ボタンの調整">
@@ -139,6 +144,7 @@
     <div class="row"><button id="pad-remove" type="button" class="danger">このボタンを消す</button></div>
   </div>
   <div class="row"><button id="pad-add" type="button">＋ ボタンを追加</button><label class="check"><input id="pad-dpad" type="checkbox"> 十字キー</label></div>
+  <div class="row"><button id="pad-default" type="button">この配置を他のPC作品の初期値にする</button></div>
   <div class="row"><button id="pad-reset" type="button">初期配置に戻す</button><button id="pad-done" type="button" class="primary">完了</button></div>
 </div>
 <dialog id="menu" class="sheet" aria-labelledby="menu-title">
@@ -153,7 +159,7 @@
     <label class="menu-row"><svg><use href="#i-pad"/></svg><span>仮想ボタンを表示</span><input id="pad-visible" type="checkbox"></label>
     <button id="pad-adjust" type="button" class="menu-row"><svg><use href="#i-pad"/></svg><span>ボタンを調整（配置・キー・数）</span><svg class="chev"><use href="#i-chevron"/></svg></button>
   </div>
-  <p class="note">ボタンの数・ラベル・キーと配置（メニューボタンも）はPCの全作品で共通です（3DSの配置とは別に保存）。配置は縦向きと横向きで別々に覚えます。</p>
+  <p class="note">ボタンの数・ラベル・キーと配置（メニュー・ホームボタンも）はこの作品専用に保存します（3DSの配置とは別）。まだ調整していない作品は、共通の初期値を使います。配置は縦向きと横向きで別々に覚えます。</p>
   <div id="import-box">
   <div class="menu-group"><label class="menu-row" for="import-file"><svg><use href="#i-save"/></svg><span>PCのセーブを取り込む（.rmmzsave）</span><svg class="chev"><use href="#i-chevron"/></svg></label></div>
   <input id="import-file" type="file" accept=".rmmzsave" multiple hidden>
