@@ -32,6 +32,33 @@
   dialog .note { font-size: 12px; color: #9a9ba3; margin: 4px 0 0; }
   #import-result { white-space: pre-wrap; font-size: 13px; }
   a { color: #8ab4ff; }
+  /* virtual buttons (gaemboy3ds-rpgmz-pad.js): the layer lets touches through except on buttons */
+  #pad { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+  #pad[hidden] { display: none; }
+  .pad-button { position: absolute; pointer-events: auto; touch-action: none; display: grid; place-items: center;
+    border-radius: 50%; background: #ffffff1f; border: 1.5px solid #ffffff38; color: #ffffffcc; font-weight: 700;
+    letter-spacing: 0; white-space: nowrap; box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+  .pad-button.pressed { background: #ffffff55; }
+  .pad-pageup, .pad-pagedown { border-radius: 999px; }
+  .pad-ok { background: #3a7bd94d; border-color: #7aa7ec80; }
+  .dpad { border-radius: 50%; background: #ffffff14; }
+  .dpad span { position: absolute; width: 34%; height: 34%; border-radius: 8px; background: #ffffff2e; }
+  .dpad span.on { background: #ffffff6e; }
+  .dpad .up { left: 33%; top: 4%; } .dpad .down { left: 33%; bottom: 4%; }
+  .dpad .left { top: 33%; left: 4%; } .dpad .right { top: 33%; right: 4%; }
+  #pad.editing .pad-button { outline: 1.5px dashed #ffd25e99; outline-offset: 2px; cursor: move; }
+  #pad.editing .pad-button.selected { outline: 2px solid #ffd25e; background: #ffd25e33; }
+  #pad-editor { position: fixed; z-index: 4; left: 50%; top: calc(env(safe-area-inset-top) + 8px); transform: translateX(-50%);
+    background: #16171bee; border: 1px solid #fff2; border-radius: 14px; padding: 10px 12px; width: min(92vw, 340px);
+    font-size: 13px; display: grid; gap: 8px; box-sizing: border-box; }
+  #pad-editor[hidden] { display: none; }
+  #pad-editor .row { display: flex; gap: 8px; align-items: center; }
+  #pad-editor input[type=range] { flex: 1; }
+  #pad-editor button { flex: 1; padding: 8px 6px; border-radius: 9px; border: 1px solid #fff2; background: #24262c; color: inherit; font: inherit; }
+  #pad-editor button.primary { background: #2f6fde; border-color: #2f6fde; }
+  dialog label.toggle { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 11px 12px; border-radius: 10px;
+    border: 1px solid #fff2; background: #24262c; }
+  dialog label.toggle input { width: 20px; height: 20px; margin: 0; }
 </style>
 </head>
 <body>
@@ -39,11 +66,20 @@
 <div id="message" role="status">準備しています…</div>
 <div id="hint" hidden>横向きにすると大きく表示されます</div>
 <button id="menu-btn" type="button" aria-label="メニュー" hidden>≡</button>
+<div id="pad" hidden></div>
+<div id="pad-editor" hidden role="dialog" aria-label="ボタン配置の調整">
+  <div><b id="pad-editor-name">決定</b> <span style="color:#9a9ba3">— ボタンをドラッグで移動。調整中はゲームに入力しません。</span></div>
+  <div class="row"><span>大きさ</span><input id="pad-scale" type="range" min="60" max="160" step="5" value="100"><span id="pad-scale-value">100%</span></div>
+  <div class="row"><button id="pad-reset" type="button">元に戻す</button><button id="pad-done" type="button" class="primary">完了</button></div>
+</div>
 <dialog id="menu">
   <h2 id="menu-title">メニュー</h2>
   <button id="menu-close" type="button" class="primary">ゲームに戻る</button>
   <button id="menu-home" type="button">ホームへ戻る</button>
   <button id="menu-reload" type="button">ゲームを再読み込み（タイトルへ）</button>
+  <label class="toggle"><input id="pad-visible" type="checkbox"> 仮想ボタンを表示</label>
+  <button id="pad-adjust" type="button">ボタン配置を調整</button>
+  <p class="note">ボタンの配置はPCの全作品で共通です（3DSの配置とは別に保存）。縦向きと横向きで別々に覚えます。</p>
   <label class="button" for="import-file">PCのセーブを取り込む（.rmmzsave）</label>
   <input id="import-file" type="file" accept=".rmmzsave" multiple hidden>
   <p class="note">PC版の save フォルダーの file*.rmmzsave と global.rmmzsave をまとめて選んでください。ブラウザー内に同じ番号のセーブがあるときは上書きせずに飛ばします。</p>

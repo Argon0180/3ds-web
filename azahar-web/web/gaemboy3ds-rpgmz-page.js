@@ -2,6 +2,7 @@
 // The game runs in a same-origin iframe whose files come from this device only (offline-sw.js
 // serves rpgmz/<id>/... from Cache Storage). Touch controls are the game's own.
 import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
+import { BUTTONS, initPcPad } from './gaemboy3ds-rpgmz-pad.js?v=26';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('game');
@@ -79,10 +80,37 @@ async function main() {
   frame.hidden = false;
   frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
   $('menu-btn').hidden = false;
+  startPad();
   hint();
 }
 
-$('menu-btn').onclick = () => { $('import-result').textContent = ''; menu.showModal(); };
+// Virtual buttons: they hold the game's own Input keys (see gaemboy3ds-rpgmz-pad.js).
+let pad = null;
+function startPad() {
+  const names = Object.fromEntries(BUTTONS.map((b) => [b.id, b.name]));
+  pad = initPcPad({
+    root: $('pad'),
+    getInput: () => { try { return frame.contentWindow?.Input || null; } catch { return null; } },
+    onChange: ({ editing, selected, scale }) => {
+      $('pad-editor').hidden = !editing;
+      $('pad-editor-name').textContent = names[selected] || '';
+      $('pad-scale').value = String(Math.round(scale * 100));
+      $('pad-scale-value').textContent = `${Math.round(scale * 100)}%`;
+    },
+  });
+  $('pad-visible').checked = pad.visible;
+}
+$('pad-visible').onchange = (event) => pad?.setVisible(event.target.checked);
+$('pad-adjust').onclick = () => { menu.close(); $('menu-btn').hidden = true; pad?.enter(); };
+$('pad-done').onclick = () => { pad?.exit(); $('menu-btn').hidden = false; $('pad-visible').checked = pad.visible; frame.focus(); };
+$('pad-reset').onclick = () => { if (confirm('この向き（縦／横）のボタン配置を既定に戻します。')) pad?.reset(); };
+$('pad-scale').oninput = (event) => {
+  const s = Number(event.target.value) / 100;
+  $('pad-scale-value').textContent = `${event.target.value}%`;
+  pad?.setScale(s);
+};
+
+$('menu-btn').onclick = () => { pad?.releaseAll(); $('import-result').textContent = ''; menu.showModal(); };
 $('menu-close').onclick = () => { menu.close(); frame.focus(); };
 $('menu-home').onclick = () => {
   if (confirm('ホームへ戻ります。セーブしていない進行は失われます。よろしいですか？')) location.href = './';
