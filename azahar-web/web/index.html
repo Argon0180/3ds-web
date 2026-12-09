@@ -108,11 +108,11 @@
         <button type="button" data-button="2" data-adjust="select">セレクト</button>
         <button type="button" data-button="3" data-adjust="start">スタート</button>
       </div>
-      <div class="button-cross face-buttons" role="group" aria-label="A・B・X・Yボタン">
-        <button type="button" class="north" data-button="9" data-adjust="X">X</button>
-        <button type="button" class="west" data-button="1" data-adjust="Y">Y</button>
-        <button type="button" class="east" data-button="8" data-adjust="A">A</button>
-        <button type="button" class="south" data-button="0" data-adjust="B">B</button>
+      <div class="button-cross face-buttons" data-adjust="face" role="group" aria-label="A・B・X・Yボタン">
+        <button type="button" class="north" data-button="9">X</button>
+        <button type="button" class="west" data-button="1">Y</button>
+        <button type="button" class="east" data-button="8">A</button>
+        <button type="button" class="south" data-button="0">B</button>
       </div>
     </div>
   </fieldset>
@@ -130,12 +130,15 @@
     <input id="le-scale" type="range" min="0.6" max="1.6" step="0.05" value="1" disabled>
     <output id="le-scale-value" for="le-scale"></output>
   </div>
-  <div class="le-scale-row">
-    <label for="le-gap">上部の余白</label>
-    <button id="le-gap-minus" type="button" class="alt le-step" aria-label="上部の余白を減らす">−</button>
-    <input id="le-gap" type="range" min="0" max="160" step="1" value="0">
-    <button id="le-gap-plus" type="button" class="alt le-step" aria-label="上部の余白を増やす">＋</button>
-    <output id="le-gap-value" for="le-gap"></output>
+  <div class="le-pos-row">
+    <label for="le-x">左右 px</label>
+    <button type="button" class="alt le-step" data-nudge="x-1" aria-label="左へ1px">−</button>
+    <input id="le-x" type="number" step="1" disabled>
+    <button type="button" class="alt le-step" data-nudge="x1" aria-label="右へ1px">＋</button>
+    <label for="le-y">上下 px</label>
+    <button type="button" class="alt le-step" data-nudge="y-1" aria-label="上へ1px">−</button>
+    <input id="le-y" type="number" step="1" disabled>
+    <button type="button" class="alt le-step" data-nudge="y1" aria-label="下へ1px">＋</button>
   </div>
   <p id="le-warning" role="alert" hidden></p>
   <div class="le-actions">

@@ -5,23 +5,24 @@
 //
 // Stored / copied JSON (version 1):
 //   { "version": 1, "basis": "game-view", "viewport": { "w": 393, "h": 852 },
-//     "topGap": 12, "safeTop": 59,
-//     "items": { "L": { "x": 0, "y": -0.0123, "s": 1 }, ... } }
+//     "safeTop": 59, "safeBottom": 34,
+//     "items": { "L": { "x": 0, "y": -0.0123, "s": 1 }, ..., "face": { ... } } }
 //   x, y: offset from the default position (fraction of the play area), s: size factor (1 = default).
-//   topGap: px between the bottom of the safe area (notch) and the toolbar; the safe area itself is
-//   always kept clear. Stored only when changed; the copied JSON always gives the value in use.
-//   safeTop: the device's safe-area top in px when the value was copied (for reference).
+//   face: A・B・X・Y move and resize as one group (like the D-pad).
+//   safeTop / safeBottom: the device's safe areas in px when the value was copied (for reference).
+// The space above the toolbar is fixed (safe area + 12 px, see --play-top in the CSS); an older
+// "topGap" in stored data is ignored, and older separate A/B/X/Y offsets become the group's.
 export const LAYOUT_KEY = 'gb3ds-touch-layout-v1';
 export const ITEMS = [
   ['back', '戻るボタン'], ['menu', 'メニューボタン'],
   ['L', 'L'], ['ZL', 'ZL'], ['R', 'R'], ['ZR', 'ZR'],
   ['lstick', 'スライドパッド'], ['cstick', 'Cスティック'], ['dpad', '十字キー'],
-  ['select', 'セレクト'], ['start', 'スタート'], ['X', 'X'], ['Y', 'Y'], ['A', 'A'], ['B', 'B'],
+  ['select', 'セレクト'], ['start', 'スタート'], ['face', 'A・B・X・Y'],
 ];
+export const FACE_KEYS = ['A', 'B', 'X', 'Y'];
 export const ITEM_NAMES = Object.fromEntries(ITEMS);
 export const SCALE_MIN = 0.6;
 export const SCALE_MAX = 1.6;
-export const TOP_GAP_MAX = 160;
 
 const round = (v) => Math.round(v * 10000) / 10000;
 const finite = (v, fallback) => (Number.isFinite(v) ? v : fallback);
@@ -35,33 +36,39 @@ export function normalizeLayout(input) {
   }
   const items = {};
   const source = data && typeof data === 'object' && data.items && typeof data.items === 'object' ? data.items : {};
+  const read = (v) => (v && typeof v === 'object' ? v : null);
+  // Older layouts moved A/B/X/Y one by one: the group takes their average (missing ones count as
+  // not moved), so a diamond moved as a whole stays where it was.
+  const legacy = FACE_KEYS.map((k) => read(source[k]));
+  const faceSource = read(source.face) || (legacy.some(Boolean) ? {
+    x: legacy.reduce((t, v) => t + finite(Number(v?.x), 0), 0) / 4,
+    y: legacy.reduce((t, v) => t + finite(Number(v?.y), 0), 0) / 4,
+    s: legacy.reduce((t, v) => t + finite(Number(v?.s), 1), 0) / 4,
+  } : null);
   for (const [key] of ITEMS) {
-    const v = source[key];
+    const v = key === 'face' ? faceSource : source[key];
     if (!v || typeof v !== 'object') continue;
     const x = Math.max(-1, Math.min(1, finite(Number(v.x), 0)));
     const y = Math.max(-1, Math.min(1, finite(Number(v.y), 0)));
     const s = Math.max(SCALE_MIN, Math.min(SCALE_MAX, finite(Number(v.s), 1)));
     if (x || y || s !== 1) items[key] = { x: round(x), y: round(y), s: round(s) };
   }
-  const gap = data && typeof data === 'object' && data.topGap != null && data.topGap !== '' ? Number(data.topGap) : NaN;
-  const topGap = Number.isFinite(gap) ? Math.round(Math.max(0, Math.min(TOP_GAP_MAX, gap))) : null;
-  return topGap === null ? { version: 1, items } : { version: 1, topGap, items };
+  return { version: 1, items };
 }
 
-const isEmpty = (layout) => !Object.keys(layout.items).length && layout.topGap == null;
+const isEmpty = (layout) => !Object.keys(layout.items).length;
 
-// extra: { topGap, safeTop } in px, the values in use on this screen.
+// extra: { safeTop, safeBottom } in px on this screen (for reference).
 export function serializeLayout(layout, viewport, extra = {}) {
   const items = {};
   for (const [key] of ITEMS) {
     const v = layout.items[key] || { x: 0, y: 0, s: 1 };
     items[key] = { x: round(v.x), y: round(v.y), s: round(v.s) };
   }
-  const topGap = Number.isFinite(extra.topGap) ? Math.round(extra.topGap) : layout.topGap ?? undefined;
-  const safeTop = Number.isFinite(extra.safeTop) ? Math.round(extra.safeTop) : undefined;
+  const px = (v) => (Number.isFinite(v) ? Math.round(v) : undefined);
   return JSON.stringify({ version: 1, basis: 'game-view',
     viewport: viewport ? { w: Math.round(viewport.w), h: Math.round(viewport.h) } : undefined,
-    topGap, safeTop, items }, null, 1);
+    safeTop: px(extra.safeTop), safeBottom: px(extra.safeBottom), items }, null, 1);
 }
 
 // Shapes are { left, top, right, bottom, round }; round shapes are treated as circles (or ellipses
@@ -156,7 +163,7 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   const view = $('game-view');
   const ui = { panel: $('layout-editor'), name: $('le-name'), scale: $('le-scale'), scaleValue: $('le-scale-value'),
     warning: $('le-warning'), json: $('le-json'), status: $('le-status'), move: $('le-move'),
-    gap: $('le-gap'), gapValue: $('le-gap-value') };
+    x: $('le-x'), y: $('le-y') };
   const elements = () => Object.fromEntries([...view.querySelectorAll('[data-adjust]')].map((el) => [el.dataset.adjust, el]));
   let layout = loadLayout();
   let active = false;
@@ -165,24 +172,21 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
 
   const size = () => ({ w: view.clientWidth || innerWidth, h: view.clientHeight || innerHeight });
 
-  // The safe-area top in px (env() cannot be read directly), measured with a probe.
-  let probe = null;
-  function safeTop() {
-    if (!probe) {
-      probe = document.createElement('div');
-      probe.setAttribute('aria-hidden', 'true');
-      probe.style.cssText = 'position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none;height:var(--safe-top, 0px)';
-      document.body.append(probe);
+  // The safe areas in px (env() cannot be read directly), measured with probes.
+  const probes = {};
+  function safe(name) {
+    if (!probes[name]) {
+      const el = document.createElement('div');
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText = `position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none;height:var(--safe-${name}, 0px)`;
+      document.body.append(el);
+      probes[name] = el;
     }
-    return probe.getBoundingClientRect().height || 0;
+    return probes[name].getBoundingClientRect().height || 0;
   }
-  // The top gap in use: the stored value, or what the default max(10px, safe area) gives.
-  const topGap = () => layout.topGap ?? Math.max(0, 10 - safeTop());
-  const extra = () => ({ topGap: topGap(), safeTop: safeTop() });
+  const extra = () => ({ safeTop: safe('top'), safeBottom: safe('bottom') });
 
   function apply() {
-    if (layout.topGap == null) document.body.style.removeProperty('--play-top');
-    else document.body.style.setProperty('--play-top', `calc(var(--safe-top, 0px) + ${layout.topGap}px)`);
     const { w, h } = size();
     for (const [key, el] of Object.entries(elements())) {
       const v = layout.items[key];
@@ -200,6 +204,8 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     const w = canvas.right - canvas.left;
     return { left: canvas.left + w * 0.1, right: canvas.right - w * 0.1, top: (canvas.top + canvas.bottom) / 2, bottom: canvas.bottom };
   }
+  // A・B・X・Y count as their four round buttons, not the box around the diamond.
+  const faceParts = (el) => [...el.querySelectorAll('[data-button]')];
   // Shrinks the widened tap areas of L/ZL/R/ZR so they give way (fitHitAreas), via --hit-inset.
   function fitShoulders() {
     const els = elements();
@@ -207,6 +213,7 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     for (const [key, el] of Object.entries(els)) {
       if (!el.getClientRects().length) continue;
       if (WIDE_KEYS.includes(key)) wide[key] = { band: box(el), core: box(visiblePart(key, el)) };
+      else if (key === 'face') faceParts(el).forEach((b, i) => { obstacles[`face.${i}`] = box(b); });
       else obstacles[key] = box(el);
     }
     if (!Object.keys(wide).length) return;
@@ -224,18 +231,24 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   function shapes() {
     const out = {};
     for (const [key, el] of Object.entries(elements())) {
-      const r = visiblePart(key, el).getBoundingClientRect();
-      if (!r.width || !r.height) continue;
-      out[key] = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, round: getComputedStyle(el).borderRadius === '50%' };
+      const parts = key === 'face' ? faceParts(el).map((b, i) => [`face.${i}`, b]) : [[key, visiblePart(key, el)]];
+      for (const [k, part] of parts) {
+        const r = part.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        out[k] = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, round: getComputedStyle(part).borderRadius === '50%' };
+      }
     }
     return out;
   }
+  const owner = (k) => k.split('.')[0];
 
   function check() {
     const all = shapes();
-    const pairs = findOverlaps(all);
+    const seen = new Set();
+    const pairs = findOverlaps(all).map(([a, b]) => [owner(a), owner(b)])
+      .filter(([a, b]) => a !== b && !seen.has(`${a}|${b}`) && seen.add(`${a}|${b}`));
     const bottom = bottomScreen();
-    const onScreen = Object.keys(all).filter((k) => !['back', 'menu'].includes(k) && shapesOverlap(all[k], bottom));
+    const onScreen = [...new Set(Object.keys(all).filter((k) => !['back', 'menu'].includes(owner(k)) && shapesOverlap(all[k], bottom)).map(owner))];
     const bad = new Set([...pairs.flat(), ...onScreen]);
     for (const [key, el] of Object.entries(elements())) el.classList.toggle('adjust-overlap', bad.has(key));
     const lines = [];
@@ -252,9 +265,12 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     ui.scale.disabled = !selected;
     ui.scale.value = v ? v.s : 1;
     ui.scaleValue.textContent = v ? `${Math.round(v.s * 100)}%` : '';
-    const gap = Math.round(topGap());
-    ui.gap.value = gap;
-    ui.gapValue.textContent = `${gap}px`;
+    const { w, h } = size();
+    for (const [axis, input, total] of [['x', ui.x, w], ['y', ui.y, h]]) {
+      input.disabled = !selected;
+      for (const b of document.querySelectorAll(`[data-nudge^="${axis}"]`)) b.disabled = !selected;
+      if (document.activeElement !== input) input.value = v ? String(Math.round(v[axis] * total)) : '';
+    }
     ui.json.value = serializeLayout(layout, size(), extra());
     for (const [key, el] of Object.entries(elements())) el.classList.toggle('adjust-selected', key === selected);
   }
@@ -273,14 +289,16 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     layout.items[key] = v;
   }
 
-  // Keeps a dragged control inside the visible window.
+  // Keeps a moved control on screen: between the notch and the home bar (their safe areas stay
+  // clear) and inside the window's width. Below that there is nothing else limiting it.
   function keepInside(key, el) {
     const r = el.getBoundingClientRect();
     const { w, h } = size();
     const vw = innerWidth, vh = window.visualViewport?.height || innerHeight;
+    const top = safe('top'), bottom = vh - safe('bottom');
     let dx = 0, dy = 0;
     if (r.left < 0) dx = -r.left; else if (r.right > vw) dx = vw - r.right;
-    if (r.top < 0) dy = -r.top; else if (r.bottom > vh) dy = vh - r.bottom;
+    if (r.top < top) dy = top - r.top; else if (r.bottom > bottom) dy = bottom - r.bottom;
     if (dx || dy) {
       const v = layout.items[key];
       setItem(key, { x: v.x + dx / w, y: v.y + dy / h });
@@ -339,16 +357,35 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   });
   ui.scale.addEventListener('change', () => { if (selected) { keepInside(selected, elements()[selected]); commit(); } });
 
-  // Top gap: the slider (つまみ) and −/＋ buttons; the play area re-lays out around it at once.
-  function setGap(px) {
-    layout.topGap = Math.round(Math.max(0, Math.min(TOP_GAP_MAX, px)));
+  // Position in px: typed numbers and 1 px −/＋ steps. Stored relative like a drag, and kept on
+  // screen, overlap-checked and shoulder areas refitted the same way (keepInside, commit).
+  function moveTo(axis, px) {
+    if (!selected || !Number.isFinite(px)) return;
+    const { w, h } = size();
+    setItem(selected, { [axis]: px / (axis === 'x' ? w : h) });
     apply();
-    renderPanel();
+    keepInside(selected, elements()[selected]);
+    commit();
   }
-  ui.gap.addEventListener('input', () => setGap(Number(ui.gap.value)));
-  ui.gap.addEventListener('change', () => commit());
-  $('le-gap-minus').onclick = () => { setGap(topGap() - 2); commit(); };
-  $('le-gap-plus').onclick = () => { setGap(topGap() + 2); commit(); };
+  const current = (axis) => {
+    const v = layout.items[selected] || { x: 0, y: 0 };
+    const { w, h } = size();
+    return Math.round(v[axis] * (axis === 'x' ? w : h));
+  };
+  for (const [axis, input] of [['x', ui.x], ['y', ui.y]]) {
+    input.addEventListener('change', () => {
+      const px = Number(String(input.value).replace('−', '-').trim());
+      if (Number.isFinite(px)) moveTo(axis, Math.round(px));
+      input.blur();
+      renderPanel();
+    });
+  }
+  for (const b of document.querySelectorAll('[data-nudge]')) {
+    b.addEventListener('click', () => {
+      const [axis, step] = [b.dataset.nudge[0], Number(b.dataset.nudge.slice(1))];
+      if (selected) moveTo(axis, current(axis) + step);
+    });
+  }
 
   $('le-done').onclick = () => exit();
   $('le-reset').onclick = () => {

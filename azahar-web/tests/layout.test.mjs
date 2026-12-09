@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, TOP_GAP_MAX, WIDE_KEYS, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
+  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, FACE_KEYS, WIDE_KEYS, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
 } from '../web/gaemboy3ds-layout.js';
 
 const memory = () => {
@@ -9,16 +9,17 @@ const memory = () => {
   return { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k), data };
 };
 
-test('every play-screen control can be adjusted', () => {
+test('every play-screen control can be adjusted, A・B・X・Y as one group', () => {
   assert.deepEqual(ITEMS.map(([k]) => k).sort(),
-    ['A', 'B', 'L', 'R', 'X', 'Y', 'ZL', 'ZR', 'back', 'cstick', 'dpad', 'lstick', 'menu', 'select', 'start'].sort());
+    ['L', 'R', 'ZL', 'ZR', 'back', 'cstick', 'dpad', 'face', 'lstick', 'menu', 'select', 'start'].sort());
+  assert.deepEqual(FACE_KEYS, ['A', 'B', 'X', 'Y']);
 });
 
 test('layouts are cleaned: unknown keys dropped, values limited, defaults omitted', () => {
   const out = normalizeLayout({ items: {
-    A: { x: 0.12345678, y: -2, s: 9 }, B: { x: 0, y: 0, s: 1 }, nope: { x: 1 }, X: { x: 'a', y: null, s: 0.1 },
+    dpad: { x: 0.12345678, y: -2, s: 9 }, select: { x: 0, y: 0, s: 1 }, nope: { x: 1 }, start: { x: 'a', y: null, s: 0.1 },
   } });
-  assert.deepEqual(out, { version: 1, items: { A: { x: 0.1235, y: -1, s: SCALE_MAX }, X: { x: 0, y: 0, s: SCALE_MIN } } });
+  assert.deepEqual(out, { version: 1, items: { dpad: { x: 0.1235, y: -1, s: SCALE_MAX }, start: { x: 0, y: 0, s: SCALE_MIN } } });
   assert.deepEqual(normalizeLayout('not json'), { version: 1, items: {} });
   assert.deepEqual(normalizeLayout(null), { version: 1, items: {} });
 });
@@ -32,21 +33,22 @@ test('the shared JSON lists every control and reads back to the same layout', ()
   assert.deepEqual(parsed.viewport, { w: 393, h: 852 });
   assert.equal(Object.keys(parsed.items).length, ITEMS.length);
   assert.deepEqual(parsed.items.L, { x: 0.01, y: -0.2, s: 1.2 });
-  assert.deepEqual(parsed.items.A, { x: 0, y: 0, s: 1 });
+  assert.deepEqual(parsed.items.face, { x: 0, y: 0, s: 1 });
+  assert.equal('A' in parsed.items, false);
   assert.deepEqual(normalizeLayout(text), layout);
 });
 
 test('only the layout key is written, and an empty layout removes it', () => {
   const storage = memory();
   storage.setItem('gb3ds-cloud-last', 'keep');
-  assert.ok(saveLayout(normalizeLayout({ items: { B: { x: 0.1, y: 0, s: 1 } } }), storage));
-  assert.deepEqual(loadLayout(storage).items, { B: { x: 0.1, y: 0, s: 1 } });
+  assert.ok(saveLayout(normalizeLayout({ items: { dpad: { x: 0.1, y: 0, s: 1 } } }), storage));
+  assert.deepEqual(loadLayout(storage).items, { dpad: { x: 0.1, y: 0, s: 1 } });
   assert.ok(saveLayout(normalizeLayout(null), storage));
   assert.equal(storage.getItem(LAYOUT_KEY), null);
   assert.deepEqual([...storage.data.keys()], ['gb3ds-cloud-last']);
   const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() {} };
   assert.deepEqual(loadLayout(broken), { version: 1, items: {} });
-  assert.equal(saveLayout(normalizeLayout({ items: { B: { x: 0.1 } } }), broken), false);
+  assert.equal(saveLayout(normalizeLayout({ items: { dpad: { x: 0.1 } } }), broken), false);
 });
 
 test('overlap uses circles for round buttons, so the default ABXY diamond does not overlap', () => {
@@ -61,23 +63,32 @@ test('overlap uses circles for round buttons, so the default ABXY diamond does n
   assert.equal(shapesOverlap(c(70, 70), rect(0, 0, 60, 60)), true);
 });
 
-test('the top gap is kept in px, never negative (the safe area stays clear), saved and reset', () => {
-  assert.equal(normalizeLayout({ topGap: -30, items: {} }).topGap, 0);
-  assert.equal(normalizeLayout({ topGap: 9999, items: {} }).topGap, TOP_GAP_MAX);
-  assert.equal(normalizeLayout({ topGap: 12.6, items: {} }).topGap, 13);
-  assert.equal('topGap' in normalizeLayout({ topGap: null, items: {} }), false);
-  assert.equal('topGap' in normalizeLayout({ topGap: 'x', items: {} }), false);
+test('the old top gap is ignored (fixed at 12 px now) and not written again', () => {
   const store = memory();
-  assert.ok(saveLayout(normalizeLayout({ topGap: 24, items: {} }), store));
-  assert.equal(loadLayout(store).topGap, 24);
-  assert.ok(saveLayout(normalizeLayout({ topGap: 0, items: {} }), store));
-  assert.equal(loadLayout(store).topGap, 0);
-  assert.ok(saveLayout(normalizeLayout(null), store));
-  assert.equal(store.data.has(LAYOUT_KEY), false);
-  const shared = JSON.parse(serializeLayout(normalizeLayout(null), { w: 1, h: 1 }, { topGap: 0, safeTop: 59 }));
-  assert.equal(shared.topGap, 0);
+  store.setItem(LAYOUT_KEY, JSON.stringify({ version: 1, topGap: 60, items: { dpad: { x: 0, y: 0.1, s: 1 } } }));
+  const loaded = loadLayout(store);
+  assert.deepEqual(loaded, { version: 1, items: { dpad: { x: 0, y: 0.1, s: 1 } } });
+  assert.deepEqual(normalizeLayout({ topGap: 60, items: {} }), { version: 1, items: {} });
+  const shared = JSON.parse(serializeLayout(loaded, { w: 1, h: 1 }, { safeTop: 59, safeBottom: 34 }));
+  assert.equal('topGap' in shared, false);
   assert.equal(shared.safeTop, 59);
-  assert.equal(normalizeLayout(shared).topGap, 0);
+  assert.equal(shared.safeBottom, 34);
+  assert.deepEqual(normalizeLayout(shared), loaded);
+});
+
+test('older separate A/B/X/Y offsets become the group offset (their average)', () => {
+  // The whole diamond moved together: the group lands exactly there.
+  const all = Object.fromEntries(FACE_KEYS.map((k) => [k, { x: 0.1, y: -0.05, s: 1.2 }]));
+  assert.deepEqual(normalizeLayout({ items: all }).items, { face: { x: 0.1, y: -0.05, s: 1.2 } });
+  // Only A moved: a quarter of it, the others count as not moved.
+  assert.deepEqual(normalizeLayout({ items: { A: { x: 0.2, y: 0, s: 1 } } }).items, { face: { x: 0.05, y: 0, s: 1 } });
+  // A group value wins over leftovers.
+  assert.deepEqual(normalizeLayout({ items: { face: { x: 0, y: 0.1, s: 1 }, A: { x: 0.5, y: 0, s: 1 } } }).items,
+    { face: { x: 0, y: 0.1, s: 1 } });
+  const store = memory();
+  store.setItem(LAYOUT_KEY, JSON.stringify({ version: 1, items: all }));
+  assert.ok(saveLayout(loadLayout(store), store));
+  assert.deepEqual(JSON.parse(store.getItem(LAYOUT_KEY)).items, { face: { x: 0.1, y: -0.05, s: 1.2 } });
 });
 
 // L sits in a 20×100 band (its quarter of the black margin) with a 20×40 visible button at the bottom.

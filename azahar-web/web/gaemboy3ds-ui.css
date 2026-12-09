@@ -234,8 +234,8 @@ dialog.sheet details { background: var(--row); border-radius: 16px; margin: 12px
 
 /* ------------------------------------------------------------ play screen: one column, nothing scrolls */
 body.playing {
-  /* space above the toolbar; "ボタン配置を調整" may set it to safe area + N px (never into the safe area) */
-  --play-top: max(10px, var(--safe-top));
+  /* space above the toolbar: the safe area (notch) plus a fixed 12 px */
+  --play-top: calc(var(--safe-top) + 12px);
   position: fixed; inset: 0; height: var(--vvh, 100dvh); overflow: hidden; overscroll-behavior: none; background: var(--bg-play);
   padding: var(--play-top) max(8px, var(--safe-right))
     max(6px, var(--safe-bottom)) max(8px, var(--safe-left));
@@ -399,7 +399,15 @@ body.adjusting #touch-controls, body.adjusting #shoulder-controls { opacity: 1; 
 .le-scale-row input { flex: 1; min-width: 0; }
 .le-scale-row output { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
 .le-scale-row .le-step { min-height: 32px; width: 36px; padding: 0; font-size: 18px; line-height: 1; }
-#le-gap-value { width: 3.6em; }
+.le-pos-row { display: grid; grid-template-columns: auto 40px minmax(0, 1fr) 40px; gap: 6px 6px; align-items: center; margin-bottom: 6px; }
+.le-pos-row label { color: var(--chip-text); }
+.le-pos-row .le-step { min-height: 40px; width: 40px; }
+.le-pos-row input {
+  min-width: 0; height: 40px; padding: 0 8px; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums;
+  background: #15171b; color: var(--text); border: 1px solid var(--card-line); border-radius: 8px;
+  -webkit-user-select: text; user-select: text;
+}
+.le-pos-row input:disabled, .le-pos-row .le-step:disabled { opacity: .45; }
 #le-warning { margin: 0 0 6px; color: #ffb4ab; white-space: pre-line; font-size: 12px; }
 .le-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .le-actions button { min-height: 36px; padding: 6px 12px; font-size: 13px; }
