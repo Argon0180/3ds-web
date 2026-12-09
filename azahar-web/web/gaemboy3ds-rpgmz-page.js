@@ -4,7 +4,7 @@
 // LAN mode (rpgmz.html?lan=<id>, served by scripts/lan-play-server.py on a PC of the home network):
 // the game comes from that PC (games/<id>/...) and its saves are kept there; no Service Worker.
 import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
-import { BUTTONS, initPcPad } from './gaemboy3ds-rpgmz-pad.js?v=26';
+import { DPAD, initPcPad, KEYBOARD_KEYS, keyLabel } from './gaemboy3ds-rpgmz-pad.js?v=26';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('game');
@@ -110,30 +110,89 @@ async function main() {
   hint();
 }
 
-// Virtual buttons: they hold the game's own Input keys (see gaemboy3ds-rpgmz-pad.js).
+// Virtual buttons: the D-pad and free buttons holding the game's own Input keys or sending keyboard
+// keys (see gaemboy3ds-rpgmz-pad.js). Adjust mode: move, resize, add, remove, label, choose the key.
 let pad = null;
+let capturing = null;
+const keyValue = (key) => (key.input ? `in:${key.input}` : `kb:${key.keyCode}:${key.code}`);
+function fillKeys(button) {
+  const select = $('pad-key');
+  select.textContent = '';
+  const group = (label) => { const g = document.createElement('optgroup'); g.label = label; select.append(g); return g; };
+  const option = (parent, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; parent.append(o); };
+  const game = group('ゲームの操作');
+  for (const k of pad.inputChoices()) option(game, `in:${k.name}`, k.label);
+  const keyboard = group('キーボードのキー');
+  const listed = KEYBOARD_KEYS.map((k) => ({ ...k }));
+  if (!button.key.input && !listed.some((k) => keyValue(k) === keyValue(button.key))) listed.unshift({ ...button.key, label: keyLabel(button.key) });
+  for (const k of listed) option(keyboard, keyValue(k), `${k.label} キー`);
+  if (button.key.input && !pad.inputChoices().some((k) => k.name === button.key.input)) option(game, keyValue(button.key), button.key.input);
+  option(select, 'capture', 'キーボードで押して指定…');
+  select.value = keyValue(button.key);
+}
+function keyOf(value) {
+  if (value.startsWith('in:')) return { input: value.slice(3) };
+  const current = (pad.layout().buttons || []).find((b) => b.id === pad.selected)?.key;
+  return KEYBOARD_KEYS.find((k) => keyValue(k) === value) || (current && keyValue(current) === value ? current : null);
+}
+function stopCapture() {
+  if (!capturing) return;
+  removeEventListener('keydown', capturing, true);
+  capturing = null;
+  $('pad-key-capture').hidden = true;
+}
 function startPad() {
-  const names = Object.fromEntries(BUTTONS.map((b) => [b.id, b.name]));
   pad = initPcPad({
     root: $('pad'),
-    getInput: () => { try { return frame.contentWindow?.Input || null; } catch { return null; } },
-    onChange: ({ editing, selected, scale }) => {
+    getWindow: () => frame.contentWindow,
+    onChange: ({ editing, selected, button, scale, dpadVisible }) => {
       $('pad-editor').hidden = !editing;
-      $('pad-editor-name').textContent = names[selected] || '';
+      if (!editing) { stopCapture(); return; }
+      const isDpad = selected === DPAD.id;
+      $('pad-editor-name').textContent = isDpad ? DPAD.name : button ? `「${button.label}」` : '';
       $('pad-scale').value = String(Math.round(scale * 100));
       $('pad-scale-value').textContent = `${Math.round(scale * 100)}%`;
+      $('pad-dpad').checked = dpadVisible;
+      $('pad-button-fields').hidden = !button || isDpad;
+      if (button && !isDpad) {
+        if (document.activeElement !== $('pad-label')) $('pad-label').value = button.label;
+        if (!capturing) fillKeys(button);
+      }
     },
   });
   $('pad-visible').checked = pad.visible;
 }
 $('pad-visible').onchange = (event) => pad?.setVisible(event.target.checked);
 $('pad-adjust').onclick = () => { menu.close(); $('menu-btn').hidden = true; pad?.enter(); };
-$('pad-done').onclick = () => { pad?.exit(); $('menu-btn').hidden = false; $('pad-visible').checked = pad.visible; frame.focus(); };
-$('pad-reset').onclick = () => { if (confirm('この向き（縦／横）のボタン配置を既定に戻します。')) pad?.reset(); };
+$('pad-done').onclick = () => { stopCapture(); pad?.exit(); $('menu-btn').hidden = false; $('pad-visible').checked = pad.visible; frame.focus(); };
+$('pad-reset').onclick = () => {
+  if (confirm('ボタンの数・ラベル・キーと配置（縦・横とも）を初期の状態に戻します。')) { stopCapture(); pad?.reset(); }
+};
 $('pad-scale').oninput = (event) => {
-  const s = Number(event.target.value) / 100;
   $('pad-scale-value').textContent = `${event.target.value}%`;
-  pad?.setScale(s);
+  pad?.setScale(Number(event.target.value) / 100);
+};
+$('pad-editor-move').onclick = () => $('pad-editor').classList.toggle('bottom');
+$('pad-add').onclick = () => { stopCapture(); if (!pad?.add()) alert('これ以上ボタンを増やせません。'); };
+$('pad-remove').onclick = () => { stopCapture(); pad?.remove(); };
+$('pad-dpad').onchange = (event) => pad?.setDpadVisible(event.target.checked);
+$('pad-label').oninput = (event) => pad?.update(pad.selected, { label: event.target.value });
+$('pad-label').onchange = () => pad?.select(pad.selected); // shows the stored label (empty → the key's name)
+$('pad-key').onchange = (event) => {
+  const value = event.target.value;
+  if (value !== 'capture') { stopCapture(); const key = keyOf(value); if (key) pad?.update(pad.selected, { key }); return; }
+  stopCapture();
+  $('pad-key-capture').hidden = false;
+  const id = pad.selected;
+  capturing = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && e.repeat) return;
+    stopCapture();
+    if (e.key === 'Escape') { pad?.select(id); return; }
+    pad?.update(id, { key: { code: e.code, key: e.key, keyCode: e.keyCode } });
+  };
+  addEventListener('keydown', capturing, true);
 };
 
 $('menu-btn').onclick = () => { pad?.releaseAll(); $('import-result').textContent = ''; menu.showModal(); };
