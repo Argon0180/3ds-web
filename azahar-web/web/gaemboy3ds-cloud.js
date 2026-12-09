@@ -25,8 +25,15 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
   const size = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(0)} MB`);
   const dir = async (create = false) => (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create });
 
-  async function api(path, init = {}) {
-    return fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init });
+  // Network checks never block saved games: they time out instead of hanging on a bad connection.
+  async function api(path, init = {}, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(path, { cache: 'no-store', credentials: 'same-origin', signal: controller.signal, ...init });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function readLocal() {
@@ -91,13 +98,24 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
   async function refresh() {
     await readLocal();
     state.remote = [];
+    // Saved games can be started right away, before (and whatever the result of) the login check.
+    state.online = false;
+    state.loggedIn = false;
+    if (state.local.size) status('ログイン状態を確認しています…（端末に保存済みのゲームはすぐ起動できます）');
+    render();
     try {
       if (localStorage.getItem(LOGOUT_PENDING)) {
         const res = await api('auth/logout', { method: 'POST' });
         if (res.ok) localStorage.removeItem(LOGOUT_PENDING);
       }
       const res = await api('auth/status');
-      if (res.status === 503) { state.online = true; state.loggedIn = false; status('非公開ライブラリはサーバー側で未設定です。'); ui.section.hidden = false; ui.form.hidden = true; return; }
+      if (res.status === 503) {
+        state.online = true;
+        status('非公開ライブラリはサーバー側で使えません。端末に保存済みのゲームは起動できます。');
+        render();
+        ui.form.hidden = true;
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.online = true;
       state.loggedIn = !!(await res.json()).loggedIn && !localStorage.getItem(LOGOUT_PENDING);
@@ -111,7 +129,8 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     } catch (err) {
       state.online = false;
       state.loggedIn = false;
-      status(state.local.size ? 'オフライン：端末に保存済みのゲームだけ起動できます。' : `ライブラリに接続できません（${err.message || err}）。`, !state.local.size);
+      const reason = err?.name === 'AbortError' ? '応答がありません' : (err.message || String(err));
+      status(state.local.size ? `オフライン（${reason}）：端末に保存済みのゲームは起動できます。` : `ライブラリに接続できません（${reason}）。`, !state.local.size);
     }
     render();
   }
