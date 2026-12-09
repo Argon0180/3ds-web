@@ -200,11 +200,13 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
       const worker = new Worker(`./gaemboy3ds-cloud-worker.js?v=${version}`, { type: 'module' });
       state.worker = worker;
       const t0 = performance.now();
+      let startBytes = -1;
       await new Promise((resolve) => {
         worker.onmessage = ({ data }) => {
           if (data.type === 'progress') {
-            const mbps = data.bytes / 1048576 / Math.max(1, (performance.now() - t0) / 1000);
-            state.progress = `${data.done}/${data.total} · ${size(data.bytes)} / ${size(data.size)}` + (data.done ? ` · ${mbps.toFixed(1)} MB/s` : '');
+            if (startBytes < 0) startBytes = data.bytes;
+            const mbps = (data.bytes - startBytes) / 1048576 / Math.max(1, (performance.now() - t0) / 1000);
+            state.progress = `${data.done}/${data.total} · ${size(data.bytes)} / ${size(data.size)}` + (data.bytes > startBytes ? ` · ${mbps.toFixed(1)} MB/s` : '');
             const p = ui.list.querySelector('.cloud-progress');
             if (p) p.textContent = state.progress;
           } else if (data.type === 'retry') {

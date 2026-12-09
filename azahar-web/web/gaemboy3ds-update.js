@@ -144,7 +144,8 @@ export function initUpdates({ isPlaying, persistSaves, log = () => {} }) {
     if (!controlled) { controlled = true; return; } // first install: nothing to reload
     askVersion(navigator.serviceWorker.controller).then((v) => { state.activeVersion = v; renderVersion(); });
     if (state.reloading) return;
-    if (isPlaying()) {
+    // The tab that asked for the update has already flushed its saves: it reloads even while playing.
+    if (isPlaying() && !state.applying) {
       show('新しい版が有効になりました。いまのゲームはそのまま続けられます。終了後にページを開き直すと新しい版になります。', 'info');
       return;
     }
