@@ -134,6 +134,18 @@ export function fitHitAreas(wide, obstacles = {}, gap = 4) {
   return out;
 }
 
+// How far a control's box must move to stay inside `bounds` ({ left, top, right, bottom }).
+export function shiftInside(r, bounds) {
+  let dx = 0, dy = 0;
+  if (r.left < bounds.left) dx = bounds.left - r.left; else if (r.right > bounds.right) dx = bounds.right - r.right;
+  if (r.top < bounds.top) dy = bounds.top - r.top; else if (r.bottom > bounds.bottom) dy = bounds.bottom - r.bottom;
+  return { dx, dy };
+}
+// Controls reaching into the home-bar area (below `homeTop`), for a short, neutral note.
+export function inHomeBar(shapes, homeTop) {
+  return Object.keys(shapes).filter((k) => shapes[k].bottom > homeTop + 1);
+}
+
 // Returns [[keyA, keyB], ...] for every pair of shapes whose tap areas overlap.
 export function findOverlaps(shapes) {
   const keys = Object.keys(shapes);
@@ -163,7 +175,7 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   const view = $('game-view');
   const ui = { panel: $('layout-editor'), name: $('le-name'), scale: $('le-scale'), scaleValue: $('le-scale-value'),
     warning: $('le-warning'), json: $('le-json'), status: $('le-status'), move: $('le-move'),
-    x: $('le-x'), y: $('le-y') };
+    x: $('le-x'), y: $('le-y'), hint: $('le-hint') };
   const elements = () => Object.fromEntries([...view.querySelectorAll('[data-adjust]')].map((el) => [el.dataset.adjust, el]));
   let layout = loadLayout();
   let active = false;
@@ -257,6 +269,10 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     if (onScreen.length) lines.push(`下画面と重なっています: ${onScreen.map((k) => ITEM_NAMES[k]).join('、')}`);
     ui.warning.textContent = lines.join('\n');
     ui.warning.hidden = !lines.length;
+    // Not a warning: iOS's home gesture starts at the bottom edge and a page cannot turn it off.
+    const vh = window.visualViewport?.height || innerHeight;
+    const low = [...new Set(inHomeBar(all, vh - safe('bottom')).map(owner))];
+    ui.hint.hidden = !low.length;
   }
 
   function renderPanel() {
@@ -289,16 +305,17 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     layout.items[key] = v;
   }
 
-  // Keeps a moved control on screen: between the notch and the home bar (their safe areas stay
-  // clear) and inside the window's width. Below that there is nothing else limiting it.
+  // Keeps a moved control on screen: below the notch's safe area, inside the window's width, and
+  // down to the window's bottom edge — the home-bar area may be used if the player moves a control
+  // there (the default layout stays above it; a short note explains the home gesture).
   function keepInside(key, el) {
-    const r = el.getBoundingClientRect();
+    // The box around everything visible (the round A・B・X・Y reach a little past their grid).
+    const r = [el, ...(key === 'face' ? faceParts(el) : [])].map(box).reduce((u, b) => ({
+      left: Math.min(u.left, b.left), top: Math.min(u.top, b.top), right: Math.max(u.right, b.right), bottom: Math.max(u.bottom, b.bottom),
+    }));
     const { w, h } = size();
     const vw = innerWidth, vh = window.visualViewport?.height || innerHeight;
-    const top = safe('top'), bottom = vh - safe('bottom');
-    let dx = 0, dy = 0;
-    if (r.left < 0) dx = -r.left; else if (r.right > vw) dx = vw - r.right;
-    if (r.top < top) dy = top - r.top; else if (r.bottom > bottom) dy = bottom - r.bottom;
+    const { dx, dy } = shiftInside(r, { left: 0, top: safe('top'), right: vw, bottom: vh });
     if (dx || dy) {
       const v = layout.items[key];
       setItem(key, { x: v.x + dx / w, y: v.y + dy / h });

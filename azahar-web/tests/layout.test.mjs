@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, FACE_KEYS, WIDE_KEYS, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
+  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, FACE_KEYS, WIDE_KEYS, inHomeBar, shiftInside, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
 } from '../web/gaemboy3ds-layout.js';
 
 const memory = () => {
@@ -135,4 +135,24 @@ test('the widened area never reaches over the bottom screen', () => {
   // L made larger: its band now reaches into the bottom screen.
   const out = fitHitAreas({ L: { band: R(-5, 0, 35, 100), core: R(-5, 60, 15, 100) } }, { bottomScreen: R(20, 0, 200, 100) });
   assert.ok(out.L.right <= 20);
+});
+
+test('a control may go down to the window bottom (home-bar area included), not past it', () => {
+  // 393×852 with a 59 px notch area: bounds are the window below the notch.
+  const bounds = { left: 0, top: 59, right: 393, bottom: 852 };
+  assert.deepEqual(shiftInside(R(10, 790, 144, 845), bounds), { dx: 0, dy: 0 }); // inside the home bar: allowed
+  assert.deepEqual(shiftInside(R(10, 800, 144, 900), bounds), { dx: 0, dy: -48 }); // past the edge: back to 852
+  assert.deepEqual(shiftInside(R(-5, 40, 30, 80), bounds), { dx: 5, dy: 19 }); // never into the notch area
+  // Only controls reaching below the top of the home bar (852 − 34) get the note.
+  const shapes = { dpad: R(10, 682, 144, 816), face: R(248, 700, 383, 834), lstick: R(30, 580, 123, 818.4) };
+  assert.deepEqual(inHomeBar(shapes, 818), ['face']);
+});
+
+test('the play screen gives the screens the spare px and keeps their 5:6 ratio', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../web/gaemboy3ds-ui.css', import.meta.url), 'utf8');
+  assert.match(css, /#game-view \{ height: 100%; display: flex; flex-direction: column; gap: 4px; \}/);
+  assert.match(css, /margin-left: calc\(var\(--safe-left\) - max\(8px, var\(--safe-left\)\)\)/);
+  assert.match(css, /width: min\(100cqw, calc\(100cqh \* 5 \/ 6\)\); aspect-ratio: 5 \/ 6;/);
+  assert.match(css, /--play-top: calc\(var\(--safe-top\) \+ 12px\)/);
 });
