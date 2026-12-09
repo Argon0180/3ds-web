@@ -276,7 +276,7 @@ function initAudio() {
     ringPtr: readI('audioRingPtr'), ringFrames: readI('audioRingFrames'),
   });
   const c = audio.context;
-  if (c && c.state !== 'running') audio.resume('ゲーム準備完了');
+  if (c && c.state !== 'running' && !audio.hidden) audio.resume('ゲーム準備完了');
 }
 function renderAudioStats() {
   audioDirty = false;
@@ -285,6 +285,7 @@ function renderAudioStats() {
   $('s-audio-ctx').className = /^running/.test(s.context) ? 'good' : /失敗|未作成/.test(s.context) ? 'bad' : 'mid';
   $('s-audio-history').textContent = s.history;
   $('s-audio-resume').textContent = s.resumes;
+  $('s-audio-suspend').textContent = s.suspends;
   $('s-audio-session').textContent = s.session;
   $('s-audio-worklet').textContent = s.worklet;
 }
@@ -1238,10 +1239,15 @@ document.addEventListener('contextmenu', (e) => {
 for (const type of audio.gestureEvents) {
   document.addEventListener(type, (e) => audio.gesture(e.pointerType ? `${type}(${e.pointerType})` : type), { capture: true });
 }
+// Leaving the page (another app, tab or the home screen) suspends the sound so it does not keep
+// playing in the background (the 'playback' session would allow it); coming back resumes it, or
+// the next tap does if iOS wants a gesture. The emulation itself is not paused here.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) audio.visible('画面に復帰');
+  if (document.hidden) audio.hide('画面を離れた（visibilitychange）');
+  else audio.show('画面に復帰（visibilitychange）');
 });
-addEventListener('pageshow', (e) => { if (e.persisted) audio.visible('pageshow'); });
+addEventListener('pagehide', () => audio.hide('pagehide'));
+addEventListener('pageshow', () => { if (!document.hidden) audio.show('pageshow'); });
 
 const params = new URLSearchParams(location.search);
 if (params.has('mute')) { audioOn = false; audio.setEnabled(false); $('audio').textContent = '音声: オフ'; }

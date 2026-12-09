@@ -122,6 +122,10 @@ if (typeof AudioWorkletProcessor !== 'undefined' && typeof registerProcessor ===
 // 'playback', and an interrupted/suspended context is resumed on the next gesture or when the
 // page becomes visible again. fix = false (?audiofix=0) keeps the previous behaviour so both can
 // be compared on the same device; the diagnostics are recorded either way.
+//
+// Leaving the page (another app, another tab, the home screen) suspends the context in both modes:
+// with the 'playback' session iOS would otherwise keep playing in the background. hide() records
+// why; show() resumes it on return, and if iOS refuses that without a gesture the next tap does.
 const KEEP = 40;
 export const FIX_GESTURES = ['pointerup', 'touchend', 'click', 'keydown'];
 export const LEGACY_GESTURES = ['pointerdown'];
@@ -140,6 +144,8 @@ export function createAudioController({
   let node = null;
   let initMsg = null;
   let enabled = true;
+  let hidden = false;
+  let pausedByPage = false;
   const t = () => Math.round(now()) / 1000;
   const errText = (e) => (e && (e.name || e.message) ? `${e.name || 'Error'}: ${e.message || ''}`.trim() : String(e));
   const sessionInfo = () => {
@@ -156,6 +162,7 @@ export function createAudioController({
     outputLatency: null,
     states: [],
     resumes: [],
+    suspends: [],
     addModule: { status: 'none', error: null, ms: null },
     session: sessionInfo(),
     interruptions: 0,
@@ -303,8 +310,37 @@ export function createAudioController({
   }
 
   const resumeIfNeeded = (trigger) => {
+    if (hidden) return;
     if (enabled && ctx.state !== 'running' && ctx.state !== 'closed') resume(trigger);
   };
+
+  function suspend(trigger) {
+    const context = ctx;
+    const entry = { t: t(), trigger, before: context.state, result: 'pending', after: null, error: null };
+    push(d.suspends, entry);
+    let p;
+    try {
+      p = context.suspend();
+    } catch (e) {
+      entry.result = 'error';
+      entry.error = errText(e);
+      entry.after = context.state;
+      log(`[audio] suspend（${trigger}）例外 ${entry.error}`);
+      onChange();
+      return null;
+    }
+    onChange();
+    return Promise.resolve(p).then(() => {
+      entry.result = 'ok';
+      entry.after = context.state;
+      log(`[audio] suspend（${trigger}）成功 ${entry.before} → ${entry.after}`);
+    }, (e) => {
+      entry.result = 'error';
+      entry.error = errText(e);
+      entry.after = context.state;
+      log(`[audio] suspend（${trigger}）失敗 ${entry.error}（状態 ${entry.after}）`);
+    }).finally(onChange);
+  }
 
   return {
     get context() { return ctx; },
@@ -330,6 +366,25 @@ export function createAudioController({
     visible(trigger) {
       if (fix && ctx) resumeIfNeeded(trigger);
     },
+    // The page went to the background (visibilitychange hidden, pagehide): stop the sound there.
+    // Only the audio is suspended; the emulation itself is left as it is.
+    hide(trigger) {
+      hidden = true;
+      if (!ctx || ctx.state === 'closed' || ctx.state === 'suspended') return null;
+      pausedByPage = true;
+      return suspend(trigger);
+    },
+    // Back on screen (visible, pageshow). A context this page suspended is resumed in both modes;
+    // if iOS needs a gesture the result is recorded and the next tap resumes it (gesture()).
+    show(trigger) {
+      hidden = false;
+      if (!ctx) return null;
+      const ours = pausedByPage;
+      pausedByPage = false;
+      if (ours || fix) resumeIfNeeded(trigger);
+      return null;
+    },
+    get hidden() { return hidden; },
     resume,
     attach(msg) {
       initMsg = msg;
@@ -366,6 +421,12 @@ export function describeAudio(s) {
       `（${last.before} → ${last.after ?? '?'}）`
     : 'まだ呼んでいません';
   const resumes = `成功 ${count('ok')} · 失敗 ${count('error')} · 待ち ${count('pending')} · ${lastText}`;
+  const sus = s.suspends || [];
+  const lastSus = sus[sus.length - 1];
+  const suspends = !lastSus ? 'まだ止めていません'
+    : `${sus.length} 回 · 最後: ${lastSus.trigger} → ` +
+      `${lastSus.result === 'ok' ? '成功' : lastSus.result === 'error' ? `失敗 ${lastSus.error}` : '応答待ち'}` +
+      `（${lastSus.before} → ${lastSus.after ?? '?'}）`;
   const sess = s.session;
   const session = !sess.available ? 'なし（このブラウザーは未対応）'
     : `type = ${sess.type ?? '—'}${sess.requested ? `（${sess.requested} を要求）` : '（変更しない）'}` +
@@ -378,5 +439,5 @@ export function describeAudio(s) {
     : `addModule ${moduleText} · ${w.ready ? `書込 ${w.write} / 読出 ${w.read}（残り ${w.available}）` : 'リング未接続'}` +
       ` · 不足 ${w.underruns} · 切詰 ${w.trims} · 最大振幅 ${w.peak.toFixed(3)}${w.muted ? ' · 消音中' : ''}` +
       ` · ${Math.max(0, s.at - s.workletAt).toFixed(1)} 秒前`;
-  return { context, history, resumes, session, worklet };
+  return { context, history, resumes, suspends, session, worklet };
 }

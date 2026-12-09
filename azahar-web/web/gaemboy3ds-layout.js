@@ -16,7 +16,7 @@ export const ITEMS = [
   ['back', '戻るボタン'], ['menu', 'メニューボタン'],
   ['L', 'L'], ['ZL', 'ZL'], ['R', 'R'], ['ZR', 'ZR'],
   ['lstick', 'スライドパッド'], ['cstick', 'Cスティック'], ['dpad', '十字キー'],
-  ['select', '選択'], ['start', 'スタート'], ['X', 'X'], ['Y', 'Y'], ['A', 'A'], ['B', 'B'],
+  ['select', 'セレクト'], ['start', 'スタート'], ['X', 'X'], ['Y', 'Y'], ['A', 'A'], ['B', 'B'],
 ];
 export const ITEM_NAMES = Object.fromEntries(ITEMS);
 export const SCALE_MIN = 0.6;

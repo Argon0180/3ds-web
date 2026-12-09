@@ -217,3 +217,87 @@ test('describeAudio before any gesture', () => {
   assert.match(text.resumes, /まだ呼んでいません/);
   assert.match(text.worklet, /報告なし/);
 });
+
+function withSuspend(f) {
+  f.Ctx.prototype.suspend = function suspend() {
+    f.calls.push('suspend');
+    this.setState('suspended');
+    return Promise.resolve();
+  };
+}
+
+test('leaving the page suspends the sound and records why; coming back resumes it', async () => {
+  const f = fakeAudio();
+  withSuspend(f);
+  const logs = [];
+  const a = createAudioController({ fix: true, AudioContextCtor: f.Ctx, AudioWorkletNodeCtor: f.Node, nav: f.nav, log: (l) => logs.push(l) });
+  a.unlock('タップ');
+  await tick();
+  assert.equal(a.context.state, 'running');
+  assert.equal(f.nav.audioSession.type, 'playback'); // the silent-switch fix is kept
+  a.hide('画面を離れた（visibilitychange）');
+  await tick();
+  assert.equal(a.context.state, 'suspended');
+  assert.equal(a.hidden, true);
+  // Nothing may restart it while the page is hidden.
+  a.gesture('click');
+  a.visible('x');
+  assert.equal(a.context.state, 'suspended');
+  a.hide('pagehide'); // already suspended: not suspended twice
+  const s = a.snapshot();
+  assert.equal(s.suspends.length, 1);
+  assert.equal(s.suspends[0].trigger, '画面を離れた（visibilitychange）');
+  assert.equal(s.suspends[0].result, 'ok');
+  assert.ok(logs.some((l) => /suspend（画面を離れた（visibilitychange））成功 running → suspended/.test(l)));
+  assert.ok(logs.some((l) => /AudioContext running → suspended/.test(l)));
+  assert.match(describeAudio(s).suspends, /1 回 · 最後: 画面を離れた.*成功（running → suspended）/);
+  a.show('画面に復帰（visibilitychange）');
+  await tick();
+  assert.equal(a.context.state, 'running');
+  assert.equal(a.snapshot().resumes.at(-1).trigger, '画面に復帰（visibilitychange）');
+  assert.equal(f.nav.audioSession.type, 'playback');
+});
+
+test('if iOS refuses to resume without a gesture on return, the next tap resumes', async () => {
+  const f = fakeAudio();
+  withSuspend(f);
+  const a = createAudioController({ fix: true, AudioContextCtor: f.Ctx, AudioWorkletNodeCtor: f.Node, nav: f.nav });
+  a.unlock('タップ');
+  await tick();
+  a.hide('pagehide');
+  await tick();
+  const ok = f.Ctx.prototype.resume;
+  f.Ctx.last.resume = () => Promise.reject(Object.assign(new Error('not allowed'), { name: 'NotAllowedError' }));
+  a.show('pageshow');
+  await tick();
+  assert.equal(a.context.state, 'suspended');
+  assert.equal(a.snapshot().resumes.at(-1).result, 'error');
+  f.Ctx.last.resume = ok;
+  a.gesture('pointerup(touch)');
+  await tick();
+  assert.equal(a.context.state, 'running');
+});
+
+test('?audiofix=0 also stops the sound in the background and resumes what it suspended', async () => {
+  const f = fakeAudio();
+  withSuspend(f);
+  const a = createAudioController({ fix: false, AudioContextCtor: f.Ctx, AudioWorkletNodeCtor: f.Node, nav: f.nav });
+  a.unlock('ゲーム起動');
+  a.resume('ゲーム準備完了');
+  await tick();
+  assert.equal(a.context.state, 'running');
+  a.hide('画面を離れた（visibilitychange）');
+  await tick();
+  assert.equal(a.context.state, 'suspended');
+  a.show('画面に復帰（visibilitychange）');
+  await tick();
+  assert.equal(a.context.state, 'running');
+  assert.equal(f.nav.audioSession.type, 'auto'); // unchanged without the fix
+});
+
+test('hide/show before any context exists do nothing', () => {
+  const a = createAudioController({ fix: true, AudioContextCtor: class {}, nav: {} });
+  assert.equal(a.hide('pagehide'), null);
+  assert.equal(a.show('pageshow'), null);
+  assert.equal(describeAudio(a.snapshot()).suspends, 'まだ止めていません');
+});
