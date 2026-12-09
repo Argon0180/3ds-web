@@ -234,8 +234,10 @@ dialog.sheet details { background: var(--row); border-radius: 16px; margin: 12px
 
 /* ------------------------------------------------------------ play screen: one column, nothing scrolls */
 body.playing {
+  /* space above the toolbar; "ボタン配置を調整" may set it to safe area + N px (never into the safe area) */
+  --play-top: max(10px, var(--safe-top));
   position: fixed; inset: 0; height: var(--vvh, 100dvh); overflow: hidden; overscroll-behavior: none; background: var(--bg-play);
-  padding: max(10px, var(--safe-top)) max(8px, var(--safe-right))
+  padding: var(--play-top) max(8px, var(--safe-right))
     max(6px, var(--safe-bottom)) max(8px, var(--safe-left));
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
@@ -299,7 +301,7 @@ body.playing #notice {
 #touch-controls {
   /* one unit for the whole pad: as large as the width and the height left under the screens allow */
   --k: clamp(28px, min((100vw - 124px) / 6,
-    (var(--vvh, 100dvh) - max(10px, var(--safe-top)) - max(6px, var(--safe-bottom)) - (min(100vw, 560px) - 16px) * 1.2 - 66px) / 5.1), 46px);
+    (var(--vvh, 100dvh) - var(--play-top, max(10px, var(--safe-top))) - max(6px, var(--safe-bottom)) - (min(100vw, 560px) - 16px) * 1.2 - 66px) / 5.1), 46px);
   flex: none; width: 100%; max-width: 420px; border: 0; padding: 0 2px 2px; margin: 0 auto; min-width: 0;
   touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
@@ -386,6 +388,8 @@ body.adjusting #touch-controls, body.adjusting #shoulder-controls { opacity: 1; 
 .le-scale-row label { color: var(--chip-text); }
 .le-scale-row input { flex: 1; min-width: 0; }
 .le-scale-row output { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.le-scale-row .le-step { min-height: 32px; width: 36px; padding: 0; font-size: 18px; line-height: 1; }
+#le-gap-value { width: 3.6em; }
 #le-warning { margin: 0 0 6px; color: #ffb4ab; white-space: pre-line; font-size: 12px; }
 .le-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .le-actions button { min-height: 36px; padding: 6px 12px; font-size: 13px; }

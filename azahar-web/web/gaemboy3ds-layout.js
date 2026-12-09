@@ -5,8 +5,12 @@
 //
 // Stored / copied JSON (version 1):
 //   { "version": 1, "basis": "game-view", "viewport": { "w": 393, "h": 852 },
+//     "topGap": 12, "safeTop": 59,
 //     "items": { "L": { "x": 0, "y": -0.0123, "s": 1 }, ... } }
 //   x, y: offset from the default position (fraction of the play area), s: size factor (1 = default).
+//   topGap: px between the bottom of the safe area (notch) and the toolbar; the safe area itself is
+//   always kept clear. Stored only when changed; the copied JSON always gives the value in use.
+//   safeTop: the device's safe-area top in px when the value was copied (for reference).
 export const LAYOUT_KEY = 'gb3ds-touch-layout-v1';
 export const ITEMS = [
   ['back', '戻るボタン'], ['menu', 'メニューボタン'],
@@ -17,6 +21,7 @@ export const ITEMS = [
 export const ITEM_NAMES = Object.fromEntries(ITEMS);
 export const SCALE_MIN = 0.6;
 export const SCALE_MAX = 1.6;
+export const TOP_GAP_MAX = 160;
 
 const round = (v) => Math.round(v * 10000) / 10000;
 const finite = (v, fallback) => (Number.isFinite(v) ? v : fallback);
@@ -38,17 +43,25 @@ export function normalizeLayout(input) {
     const s = Math.max(SCALE_MIN, Math.min(SCALE_MAX, finite(Number(v.s), 1)));
     if (x || y || s !== 1) items[key] = { x: round(x), y: round(y), s: round(s) };
   }
-  return { version: 1, items };
+  const gap = data && typeof data === 'object' && data.topGap != null && data.topGap !== '' ? Number(data.topGap) : NaN;
+  const topGap = Number.isFinite(gap) ? Math.round(Math.max(0, Math.min(TOP_GAP_MAX, gap))) : null;
+  return topGap === null ? { version: 1, items } : { version: 1, topGap, items };
 }
 
-export function serializeLayout(layout, viewport) {
+const isEmpty = (layout) => !Object.keys(layout.items).length && layout.topGap == null;
+
+// extra: { topGap, safeTop } in px, the values in use on this screen.
+export function serializeLayout(layout, viewport, extra = {}) {
   const items = {};
   for (const [key] of ITEMS) {
     const v = layout.items[key] || { x: 0, y: 0, s: 1 };
     items[key] = { x: round(v.x), y: round(v.y), s: round(v.s) };
   }
+  const topGap = Number.isFinite(extra.topGap) ? Math.round(extra.topGap) : layout.topGap ?? undefined;
+  const safeTop = Number.isFinite(extra.safeTop) ? Math.round(extra.safeTop) : undefined;
   return JSON.stringify({ version: 1, basis: 'game-view',
-    viewport: viewport ? { w: Math.round(viewport.w), h: Math.round(viewport.h) } : undefined, items }, null, 1);
+    viewport: viewport ? { w: Math.round(viewport.w), h: Math.round(viewport.h) } : undefined,
+    topGap, safeTop, items }, null, 1);
 }
 
 // Shapes are { left, top, right, bottom, round }; round shapes are treated as circles (or ellipses
@@ -86,7 +99,7 @@ export function loadLayout(storage = globalThis.localStorage) {
 }
 export function saveLayout(layout, storage = globalThis.localStorage) {
   try {
-    if (Object.keys(layout.items).length) storage.setItem(LAYOUT_KEY, JSON.stringify(normalizeLayout(layout)));
+    if (!isEmpty(layout)) storage.setItem(LAYOUT_KEY, JSON.stringify(normalizeLayout(layout)));
     else storage.removeItem(LAYOUT_KEY);
     return true;
   } catch { return false; }
@@ -97,7 +110,8 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   const $ = (id) => document.getElementById(id);
   const view = $('game-view');
   const ui = { panel: $('layout-editor'), name: $('le-name'), scale: $('le-scale'), scaleValue: $('le-scale-value'),
-    warning: $('le-warning'), json: $('le-json'), status: $('le-status'), move: $('le-move') };
+    warning: $('le-warning'), json: $('le-json'), status: $('le-status'), move: $('le-move'),
+    gap: $('le-gap'), gapValue: $('le-gap-value') };
   const elements = () => Object.fromEntries([...view.querySelectorAll('[data-adjust]')].map((el) => [el.dataset.adjust, el]));
   let layout = loadLayout();
   let active = false;
@@ -106,7 +120,24 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
 
   const size = () => ({ w: view.clientWidth || innerWidth, h: view.clientHeight || innerHeight });
 
+  // The safe-area top in px (env() cannot be read directly), measured with a probe.
+  let probe = null;
+  function safeTop() {
+    if (!probe) {
+      probe = document.createElement('div');
+      probe.setAttribute('aria-hidden', 'true');
+      probe.style.cssText = 'position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none;height:var(--safe-top, 0px)';
+      document.body.append(probe);
+    }
+    return probe.getBoundingClientRect().height || 0;
+  }
+  // The top gap in use: the stored value, or what the default max(10px, safe area) gives.
+  const topGap = () => layout.topGap ?? Math.max(0, 10 - safeTop());
+  const extra = () => ({ topGap: topGap(), safeTop: safeTop() });
+
   function apply() {
+    if (layout.topGap == null) document.body.style.removeProperty('--play-top');
+    else document.body.style.setProperty('--play-top', `calc(var(--safe-top, 0px) + ${layout.topGap}px)`);
     const { w, h } = size();
     for (const [key, el] of Object.entries(elements())) {
       const v = layout.items[key];
@@ -147,7 +178,10 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     ui.scale.disabled = !selected;
     ui.scale.value = v ? v.s : 1;
     ui.scaleValue.textContent = v ? `${Math.round(v.s * 100)}%` : '';
-    ui.json.value = serializeLayout(layout, size());
+    const gap = Math.round(topGap());
+    ui.gap.value = gap;
+    ui.gapValue.textContent = `${gap}px`;
+    ui.json.value = serializeLayout(layout, size(), extra());
     for (const [key, el] of Object.entries(elements())) el.classList.toggle('adjust-selected', key === selected);
   }
 
@@ -231,6 +265,17 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   });
   ui.scale.addEventListener('change', () => { if (selected) { keepInside(selected, elements()[selected]); commit(); } });
 
+  // Top gap: the slider (つまみ) and −/＋ buttons; the play area re-lays out around it at once.
+  function setGap(px) {
+    layout.topGap = Math.round(Math.max(0, Math.min(TOP_GAP_MAX, px)));
+    apply();
+    renderPanel();
+  }
+  ui.gap.addEventListener('input', () => setGap(Number(ui.gap.value)));
+  ui.gap.addEventListener('change', () => commit());
+  $('le-gap-minus').onclick = () => { setGap(topGap() - 2); commit(); };
+  $('le-gap-plus').onclick = () => { setGap(topGap() + 2); commit(); };
+
   $('le-done').onclick = () => exit();
   $('le-reset').onclick = () => {
     if (!confirm('ボタン配置を既定の配置に戻しますか？')) return;
@@ -240,7 +285,7 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     ui.status.textContent = '既定の配置に戻しました。';
   };
   $('le-copy').onclick = async () => {
-    const text = serializeLayout(layout, size());
+    const text = serializeLayout(layout, size(), extra());
     ui.json.value = text;
     let copied = false;
     try { await navigator.clipboard.writeText(text); copied = true; } catch { /* fall back below */ }

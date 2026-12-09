@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
+  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, TOP_GAP_MAX, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
 } from '../web/gaemboy3ds-layout.js';
 
 const memory = () => {
@@ -59,4 +59,23 @@ test('overlap uses circles for round buttons, so the default ABXY diamond does n
   assert.equal(shapesOverlap(rect(0, 0, 38, 113), rect(0, 100, 38, 226)), true);
   assert.equal(shapesOverlap(c(100, 100), rect(0, 0, 60, 60)), false);
   assert.equal(shapesOverlap(c(70, 70), rect(0, 0, 60, 60)), true);
+});
+
+test('the top gap is kept in px, never negative (the safe area stays clear), saved and reset', () => {
+  assert.equal(normalizeLayout({ topGap: -30, items: {} }).topGap, 0);
+  assert.equal(normalizeLayout({ topGap: 9999, items: {} }).topGap, TOP_GAP_MAX);
+  assert.equal(normalizeLayout({ topGap: 12.6, items: {} }).topGap, 13);
+  assert.equal('topGap' in normalizeLayout({ topGap: null, items: {} }), false);
+  assert.equal('topGap' in normalizeLayout({ topGap: 'x', items: {} }), false);
+  const store = memory();
+  assert.ok(saveLayout(normalizeLayout({ topGap: 24, items: {} }), store));
+  assert.equal(loadLayout(store).topGap, 24);
+  assert.ok(saveLayout(normalizeLayout({ topGap: 0, items: {} }), store));
+  assert.equal(loadLayout(store).topGap, 0);
+  assert.ok(saveLayout(normalizeLayout(null), store));
+  assert.equal(store.data.has(LAYOUT_KEY), false);
+  const shared = JSON.parse(serializeLayout(normalizeLayout(null), { w: 1, h: 1 }, { topGap: 0, safeTop: 59 }));
+  assert.equal(shared.topGap, 0);
+  assert.equal(shared.safeTop, 59);
+  assert.equal(normalizeLayout(shared).topGap, 0);
 });

@@ -130,6 +130,13 @@
     <input id="le-scale" type="range" min="0.6" max="1.6" step="0.05" value="1" disabled>
     <output id="le-scale-value" for="le-scale"></output>
   </div>
+  <div class="le-scale-row">
+    <label for="le-gap">上部の余白</label>
+    <button id="le-gap-minus" type="button" class="alt le-step" aria-label="上部の余白を減らす">−</button>
+    <input id="le-gap" type="range" min="0" max="160" step="1" value="0">
+    <button id="le-gap-plus" type="button" class="alt le-step" aria-label="上部の余白を増やす">＋</button>
+    <output id="le-gap-value" for="le-gap"></output>
+  </div>
   <p id="le-warning" role="alert" hidden></p>
   <div class="le-actions">
     <button id="le-done" type="button">完了</button>
