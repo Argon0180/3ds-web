@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addButton, buttonsOf, DEFAULT_BUTTONS, DPAD, dpadKeys, heldNames, inputChoices, KEYBOARD_KEYS, loadPcLayout, MAX_BUTTONS,
-  normalizePcLayout, PC_LAYOUT_KEY, placeOf, removeButton, resetLayout, savePcLayout, updateButton,
+  MENU, menuStyle, normalizePcLayout, PC_LAYOUT_KEY, placeOf, removeButton, resetLayout, savePcLayout, updateButton,
 } from '../web/gaemboy3ds-rpgmz-pad.js';
 
 const BUTTON_IDS = [DPAD.id, ...DEFAULT_BUTTONS.map((b) => b.id)];
 import { LAYOUT_KEY, loadLayout } from '../web/gaemboy3ds-layout.js';
+import { readFileSync } from 'node:fs';
 
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -204,4 +205,81 @@ test('added buttons start off the game picture and apart from the other buttons 
       for (let j = i + 1; j < rects.length; j++) assert.ok(!overlap2(rects[i][1], rects[j][1]), `${rects[i][0]} / ${rects[j][0]} at ${w}x${h}`);
     }
   }
+});
+
+// The menu button of rpgmz.html is where the 3DS play screen has its menu button (right end of the
+// top bar; see menuRect), on iPhone 16 sizes with and without the safe areas.
+function menuRect(w, h, safe = { top: 0, left: 0, right: 0 }) {
+  const L = Math.max(8, safe.left), R = Math.max(8, safe.right);
+  const right = Math.max(R + 2, (w - L + R) / 2 - 278);
+  return { left: w - right - 44, top: safe.top + 12, width: 44, height: 40 };
+}
+const SAFE = { portrait: { top: 59, left: 0, right: 0 }, landscape: { top: 0, left: 59, right: 59 } };
+
+test('menu button: same place, size and look as the 3DS menu button', () => {
+  const css = (file) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8');
+  const ui = css('gaemboy3ds-ui.css');
+  const page = css('rpgmz.html');
+  // the 3DS rules this is measured from
+  assert.match(ui, /--play-top: calc\(var\(--safe-top\) \+ 12px\)/);
+  assert.match(ui, /grid-template-columns: 44px 1fr 44px; align-items: center;\s+height: 40px; background: #212327; border-radius: 12px; padding: 0 2px;/);
+  assert.match(ui, /body\.playing main \{[^}]*max-width: 560px/);
+  assert.match(ui, /padding: var\(--play-top\) max\(8px, var\(--safe-right\)\)\s+max\(6px, var\(--safe-bottom\)\) max\(8px, var\(--safe-left\)\)/);
+  const rule = page.match(/#menu-btn \{[^}]*\}/)[0];
+  for (const part of ['top: calc(var(--safe-top) + 12px)', 'width: 44px; height: 40px', 'background: #212327',
+    'calc((100vw - max(8px, var(--safe-left)) + max(8px, var(--safe-right))) / 2 - 278px)', 'calc(max(8px, var(--safe-right)) + 2px)']) {
+    assert.ok(rule.includes(part), part);
+  }
+  assert.match(page, /<button id="menu-btn"[^>]*><svg><use href="#i-more"\/><\/svg><\/button>/);
+  assert.match(page, /<symbol id="i-more"/);
+  // The menu: the 3DS sheet classes.
+  assert.match(page, /<dialog id="menu" class="sheet"/);
+  assert.match(page, /id="menu-close" type="button" class="return-button"/);
+  // the adjust panel starts below the menu button, which can be moved in that mode too
+  assert.match(page, /#pad-editor \{[^}]*top: calc\(env\(safe-area-inset-top\) \+ 60px\)/);
+  // Where that puts it (portrait 393 wide: the right edge; landscape 852: the end of the 560 px bar).
+  assert.deepEqual(menuRect(393, 852), { left: 339, top: 12, width: 44, height: 40 });
+  assert.deepEqual(menuRect(852, 393), { left: 660, top: 12, width: 44, height: 40 });
+  assert.deepEqual(menuRect(852, 393, SAFE.landscape), { left: 660, top: 12, width: 44, height: 40 });
+});
+
+test('menu button: apart from the default virtual buttons, with and without the safe areas', () => {
+  const layout = normalizePcLayout(null);
+  // iPhone 16 and 16 Pro Max (and SE portrait); a 667 px wide landscape screen puts the 3DS bar's end over PageUp.
+  for (const [w, h] of [[393, 852], [852, 393], [375, 667], [430, 932], [932, 430]]) {
+    const o = w >= h ? 'landscape' : 'portrait';
+    for (const safe of [undefined, SAFE[o]]) {
+      const m = menuRect(w, h, safe);
+      for (const id of BUTTON_IDS) {
+        const p = placeOf(layout, id, w, h);
+        // the virtual buttons ignore the safe areas: compare with both
+        assert.ok(!overlap2(m, p), `${w}x${h} ${safe ? 'safe' : ''} menu vs ${id}`);
+      }
+    }
+  }
+});
+
+test('menu button: moved and resized in the PC adjust mode, stored with the PC layout only', () => {
+  const storage = memoryStorage({ [LAYOUT_KEY]: '{"items":{"menu":{"x":0.1,"y":0,"s":1}}}' });
+  let layout = normalizePcLayout(null);
+  assert.deepEqual(menuStyle(layout, 393, 852), { translate: '', scale: '' });
+  layout = normalizePcLayout({ ...layout, portrait: { [MENU.id]: { x: -0.1, y: 0.05, s: 1.2 } } });
+  assert.deepEqual(menuStyle(layout, 393, 852), { translate: '-39.3px 42.6px', scale: '1.2' });
+  assert.deepEqual(menuStyle(layout, 852, 393), { translate: '', scale: '' }, 'landscape is separate');
+  savePcLayout(layout, true, storage);
+  assert.deepEqual(JSON.parse(storage.map.get(PC_LAYOUT_KEY)).portrait.menu, { x: -0.1, y: 0.05, s: 1.2 });
+  assert.equal(storage.map.get(LAYOUT_KEY), '{"items":{"menu":{"x":0.1,"y":0,"s":1}}}', '3DS layout untouched');
+  assert.deepEqual(loadPcLayout(storage).portrait.menu, { x: -0.1, y: 0.05, s: 1.2 });
+  // not a button: cannot be removed, renamed or taken by an added or stored button
+  assert.deepEqual(removeButton(layout, MENU.id).portrait.menu, { x: -0.1, y: 0.05, s: 1.2 });
+  assert.ok(!buttonsOf(addButton(layout, { id: MENU.id }).layout).some((b) => b.id === MENU.id));
+  assert.ok(!buttonsOf(normalizePcLayout({ buttons: [...DEFAULT_BUTTONS, { id: 'menu', label: 'x', key: { input: 'ok' } }] })).some((b) => b.id === 'menu'));
+  assert.equal(resetLayout(layout).portrait, undefined, 'reset puts it back too');
+});
+
+test('stored layouts from before the menu button read the same (nothing erased)', () => {
+  const stored = { version: 2, visible: true, landscape: { ok: { x: 0.01, y: -0.02, s: 1.1 }, pageup: { x: 0, y: 0.05, s: 1 } },
+    portrait: { dpad: { x: 0.02, y: 0, s: 0.9 } } };
+  const storage = memoryStorage({ [PC_LAYOUT_KEY]: JSON.stringify(stored) });
+  assert.deepEqual(loadPcLayout(storage), stored);
 });

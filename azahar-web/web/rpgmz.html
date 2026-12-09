@@ -13,24 +13,51 @@
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
-  #menu-btn { position: fixed; z-index: 3; left: calc(env(safe-area-inset-left) + 6px); top: calc(env(safe-area-inset-top) + 6px);
-    width: 36px; height: 36px; border-radius: 18px; border: 1px solid #fff3; background: #0008; color: #fffc;
-    font-size: 18px; line-height: 1; opacity: .45; padding: 0; }
-  #menu-btn:active { opacity: 1; }
+  :root { --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); }
+  /* The menu button: the place, size and look of the 3DS play screen's menu button (gaemboy3ds-ui.css:
+     the right end of the 40 px top bar, at the safe area + 12 px; the bar is at most 560 px wide and
+     centred between max(8px, safe area) side paddings, with 2 px inside padding). The user's offset
+     and size from the adjust mode come as translate/scale (gaemboy3ds-rpgmz-pad.js). */
+  #menu-btn { position: fixed; z-index: 3; box-sizing: border-box; top: calc(var(--safe-top) + 12px);
+    right: max(calc(max(8px, var(--safe-right)) + 2px),
+      calc((100vw - max(8px, var(--safe-left)) + max(8px, var(--safe-right))) / 2 - 278px));
+    width: 44px; height: 40px; padding: 0; margin: 0; border: 0; border-radius: 12px; background: #212327; color: #f2f3f5;
+    display: grid; place-items: center; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #menu-btn:active { background: #2d3037; }
+  #menu-btn[hidden] { display: none; }
+  #menu-btn.editing { outline: 1.5px dashed #ffd25e99; outline-offset: 2px; cursor: move; }
+  #menu-btn.editing.selected { outline: 2px solid #ffd25e; }
+  svg { width: 24px; height: 24px; flex: none; }
   #message { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
     text-align: center; z-index: 2; }
   #message[hidden], #hint[hidden] { display: none; }
   #message button { margin: 14px 8px 0 0; padding: 10px 18px; border-radius: 10px; border: 0; background: #2f6fde; color: #fff; font: inherit; }
   #hint { position: fixed; z-index: 2; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 12px); transform: translateX(-50%);
     background: #000c; border: 1px solid #fff3; border-radius: 10px; padding: 6px 12px; font-size: 13px; pointer-events: none; white-space: nowrap; }
-  dialog { background: #16171b; color: #e8e8ea; border: 1px solid #fff2; border-radius: 14px; padding: 16px; width: min(92vw, 380px);
-    max-height: 86vh; overflow: auto; }
-  dialog::backdrop { background: #0009; }
-  dialog h2 { font-size: 16px; margin: 0 0 10px; }
-  dialog button, dialog label.button { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 11px 12px;
-    border-radius: 10px; border: 1px solid #fff2; background: #24262c; color: inherit; font: inherit; text-align: left; }
-  dialog button.primary { background: #2f6fde; border-color: #2f6fde; text-align: center; }
-  dialog .note { font-size: 12px; color: #9a9ba3; margin: 4px 0 0; }
+  /* the menu: the 3DS game menu sheet (gaemboy3ds-ui.css: dialog.sheet, .return-button, .menu-group, .menu-row) */
+  dialog.sheet { position: fixed; inset: auto 0 0 0; margin: 0 auto; width: 100%; max-width: 560px; box-sizing: border-box;
+    max-height: calc(100dvh - max(24px, var(--safe-top))); overflow: auto; overscroll-behavior: contain;
+    border: 0; border-radius: 28px 28px 0 0; color: #f2f3f5; background: #1b1d22;
+    padding: 10px max(16px, var(--safe-right)) max(20px, var(--safe-bottom)) max(16px, var(--safe-left)); touch-action: pan-y; }
+  dialog.sheet::backdrop { background: rgb(0 0 0 / 45%); }
+  .sheet-grabber { width: 40px; height: 5px; border-radius: 3px; background: #6e727b; margin: 2px auto 16px; }
+  dialog h2 { font-size: 15px; font-weight: 600; color: #9a9ea6; margin: 0 4px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .return-button { display: flex; align-items: center; gap: 22px; width: 100%; height: 58px; padding: 0 16px 0 18px; box-sizing: border-box;
+    border: 0; background: #3767c4; color: #fff; border-radius: 14px; font: inherit; font-size: 18px; font-weight: 700; text-align: left;
+    margin: 0 0 14px; cursor: pointer; }
+  .return-button:active { background: #2d58ab; }
+  .return-button svg { width: 26px; height: 26px; }
+  .menu-group { background: #24262c; border: 1px solid #2c2e34; border-radius: 16px; margin: 0 0 12px; padding: 0; overflow: hidden; }
+  .menu-row { position: relative; display: flex; align-items: center; gap: 22px; width: 100%; min-height: 56px; padding: 0 14px 0 18px;
+    box-sizing: border-box; margin: 0; border: 0; background: transparent; color: #f2f3f5; border-radius: 0; font: inherit;
+    font-size: 17px; font-weight: 600; text-align: left; cursor: pointer; }
+  .menu-row:active { background: #2d3037; }
+  .menu-row span { flex: 1; }
+  .menu-row .chev { width: 20px; height: 20px; color: #8c9098; }
+  .menu-row ~ .menu-row::before { content: ""; position: absolute; top: 0; left: 64px; right: 14px; height: 1px; background: #393b41; }
+  .menu-row input[type=checkbox] { width: 22px; height: 22px; margin: 0; flex: none; }
+  dialog .note { font-size: 12.5px; color: #9a9ea6; margin: 2px 4px 12px; }
   #import-result { white-space: pre-wrap; font-size: 13px; }
   a { color: #8ab4ff; }
   /* virtual buttons (gaemboy3ds-rpgmz-pad.js): the layer lets touches through except on buttons */
@@ -49,7 +76,8 @@
   .dpad .left { top: 33%; left: 4%; } .dpad .right { top: 33%; right: 4%; }
   #pad.editing .pad-button { outline: 1.5px dashed #ffd25e99; outline-offset: 2px; cursor: move; }
   #pad.editing .pad-button.selected { outline: 2px solid #ffd25e; background: #ffd25e33; }
-  #pad-editor { position: fixed; z-index: 4; left: 50%; top: calc(env(safe-area-inset-top) + 8px); transform: translateX(-50%);
+  /* below the menu button (safe area + 12 to + 52 px), which can be moved in this mode too */
+  #pad-editor { position: fixed; z-index: 4; left: 50%; top: calc(env(safe-area-inset-top) + 60px); transform: translateX(-50%);
     background: #16171bee; border: 1px solid #fff2; border-radius: 14px; padding: 10px 12px; width: min(92vw, 340px);
     font-size: 13px; display: grid; gap: 8px; box-sizing: border-box; }
   #pad-editor[hidden] { display: none; }
@@ -74,16 +102,21 @@
   .pad-button.pill { border-radius: 999px; }
   .pad-button[hidden] { display: none; }
   #pad.editing .pad-button.off { opacity: .35; }
-  dialog label.toggle { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 11px 12px; border-radius: 10px;
-    border: 1px solid #fff2; background: #24262c; }
-  dialog label.toggle input { width: 20px; height: 20px; margin: 0; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3.8h11.2L20.2 7.8V18.2a2 2 0 0 1-2 2H5.8a2 2 0 0 1-2-2V5.8a2 2 0 0 1 1.2-2zM8 3.8v5h7.5v-5M7.5 20.2v-6.4h9v6.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 3.6l.9 4.6a2.6 2.6 0 0 1-4.5 2.2L15.5 15h-7l-1.8 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-4.6A4.5 4.5 0 0 1 7.5 7zM7.5 9.8v3.4M5.8 11.5h3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="15.6" cy="10.6" r=".9" fill="currentColor"/><circle cx="17.6" cy="12.4" r=".9" fill="currentColor"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5.5 6.5 6.5L9 18.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></symbol>
+</svg>
 <iframe id="game" title="ゲーム" allow="autoplay; fullscreen; gamepad" hidden></iframe>
 <div id="message" role="status">準備しています…</div>
 <div id="hint" hidden>横向きにすると大きく表示されます</div>
-<button id="menu-btn" type="button" aria-label="メニュー" hidden>≡</button>
+<button id="menu-btn" type="button" aria-haspopup="dialog" aria-controls="menu" aria-label="メニュー" hidden><svg><use href="#i-more"/></svg></button>
 <div id="pad" hidden></div>
 <div id="pad-editor" hidden role="dialog" aria-label="ボタンの調整">
   <div class="row"><b id="pad-editor-name">決定</b><span class="hint">ドラッグで移動・タップで選択。調整中はゲームに入力しません。</span><button id="pad-editor-move" type="button" class="small" aria-label="このパネルを上下に動かす">↕</button></div>
@@ -97,16 +130,21 @@
   <div class="row"><button id="pad-add" type="button">＋ ボタンを追加</button><label class="check"><input id="pad-dpad" type="checkbox"> 十字キー</label></div>
   <div class="row"><button id="pad-reset" type="button">初期配置に戻す</button><button id="pad-done" type="button" class="primary">完了</button></div>
 </div>
-<dialog id="menu">
+<dialog id="menu" class="sheet" aria-labelledby="menu-title">
+  <div class="sheet-grabber"></div>
   <h2 id="menu-title">メニュー</h2>
-  <button id="menu-close" type="button" class="primary">ゲームに戻る</button>
-  <button id="menu-home" type="button">ホームへ戻る</button>
-  <button id="menu-reload" type="button">ゲームを再読み込み（タイトルへ）</button>
-  <label class="toggle"><input id="pad-visible" type="checkbox"> 仮想ボタンを表示</label>
-  <button id="pad-adjust" type="button">ボタンを調整（配置・キー・数）</button>
-  <p class="note">ボタンの数・ラベル・キーと配置はPCの全作品で共通です（3DSの配置とは別に保存）。配置は縦向きと横向きで別々に覚えます。</p>
+  <button id="menu-close" type="button" class="return-button" autofocus><svg><use href="#i-play"/></svg><span>ゲームに戻る</span></button>
+  <div class="menu-group">
+    <button id="menu-home" type="button" class="menu-row"><svg><use href="#i-swap"/></svg><span>ホームへ戻る</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+    <button id="menu-reload" type="button" class="menu-row"><svg><use href="#i-play"/></svg><span>ゲームを再読み込み（タイトルへ）</span></button>
+  </div>
+  <div class="menu-group">
+    <label class="menu-row"><svg><use href="#i-pad"/></svg><span>仮想ボタンを表示</span><input id="pad-visible" type="checkbox"></label>
+    <button id="pad-adjust" type="button" class="menu-row"><svg><use href="#i-pad"/></svg><span>ボタンを調整（配置・キー・数）</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+  </div>
+  <p class="note">ボタンの数・ラベル・キーと配置（メニューボタンも）はPCの全作品で共通です（3DSの配置とは別に保存）。配置は縦向きと横向きで別々に覚えます。</p>
   <div id="import-box">
-  <label class="button" for="import-file">PCのセーブを取り込む（.rmmzsave）</label>
+  <div class="menu-group"><label class="menu-row" for="import-file"><svg><use href="#i-save"/></svg><span>PCのセーブを取り込む（.rmmzsave）</span><svg class="chev"><use href="#i-chevron"/></svg></label></div>
   <input id="import-file" type="file" accept=".rmmzsave" multiple hidden>
   <p class="note">PC版の save フォルダーの file*.rmmzsave と global.rmmzsave をまとめて選んでください。ブラウザー内に同じ番号のセーブがあるときは上書きせずに飛ばします。</p>
   <p id="import-result" role="status"></p>

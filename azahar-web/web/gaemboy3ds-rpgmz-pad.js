@@ -27,6 +27,9 @@ export const LABEL_MAX = 10;
 export const ORIENTATIONS = ['landscape', 'portrait'];
 
 export const DPAD = { id: 'dpad', name: '十字キー', keys: ['up', 'down', 'left', 'right'] };
+// The menu button (≡ of rpgmz.html): placed by CSS like the 3DS play screen's menu button; the
+// layout only keeps the user's offset ({x, y} in screen fractions) and size, per orientation.
+export const MENU = { id: 'menu', name: 'メニューボタン' };
 
 // MZ Input names with display names (Input.keyMapper and Input.gamepadMapper of rmmz_core.js).
 // Names a plugin adds to keyMapper are offered too, under their own name (see inputChoices).
@@ -98,8 +101,9 @@ export const DEFAULTS = {
     ok: { h: 'right', v: 'bottom', dx: 26, dy: 128, w: 66, h2: 66 },
     cancel: { h: 'right', v: 'bottom', dx: 104, dy: 74, w: 58, h2: 58 },
     dash: { h: 'right', v: 'bottom', dx: 30, dy: 44, w: 56, h2: 56 },
-    pageup: { h: 'right', v: 'top', dx: 84, dy: 68, w: 54, h2: 34 },
-    pagedown: { h: 'right', v: 'top', dx: 22, dy: 68, w: 54, h2: 34 },
+    // below the menu button (safe area + 12 to + 52 px; about 111 px on a notched iPhone)
+    pageup: { h: 'right', v: 'top', dx: 84, dy: 124, w: 54, h2: 34 },
+    pagedown: { h: 'right', v: 'top', dx: 22, dy: 124, w: 54, h2: 34 },
   },
 };
 const ADDED_SIZE = 58;
@@ -145,7 +149,7 @@ export function defaultLabel(key) {
 export function normalizeButtons(list) {
   if (!Array.isArray(list)) return null;
   const out = [];
-  const seen = new Set([DPAD.id]);
+  const seen = new Set([DPAD.id, MENU.id]);
   for (const b of list) {
     if (out.length >= MAX_BUTTONS) break;
     if (!isObject(b) || typeof b.id !== 'string' || !ID_RE.test(b.id) || seen.has(b.id)) continue;
@@ -176,7 +180,7 @@ export function normalizePcLayout(input) {
     const list = normalizeButtons(data.buttons);
     if (list && !sameButtons(list, DEFAULT_BUTTONS)) buttons = out.buttons = list;
   }
-  const ids = [DPAD.id, ...buttons.map((b) => b.id)];
+  const ids = [DPAD.id, MENU.id, ...buttons.map((b) => b.id)];
   for (const o of ORIENTATIONS) {
     const src = isObject(data[o]) ? data[o] : {};
     const items = {};
@@ -253,7 +257,7 @@ export function dpadKeys(dx, dy, r) {
 export function addButton(layout, { key = { input: 'ok' }, label, id } = {}) {
   const buttons = buttonsOf(layout);
   if (buttons.length >= MAX_BUTTONS) return { layout, id: null };
-  const used = new Set([DPAD.id, ...buttons.map((b) => b.id)]);
+  const used = new Set([DPAD.id, MENU.id, ...buttons.map((b) => b.id)]);
   let n = buttons.length + 1;
   while (!id || used.has(id)) id = `b${n++}`;
   const next = { ...layout, buttons: [...buttons, { id, label: label || defaultLabel(key), key }] };
@@ -266,6 +270,7 @@ export function addButton(layout, { key = { input: 'ok' }, label, id } = {}) {
 }
 
 export function removeButton(layout, id) {
+  if (id === DPAD.id || id === MENU.id) return normalizePcLayout(layout);
   const next = { ...layout, buttons: buttonsOf(layout).filter((b) => b.id !== id) };
   for (const o of ORIENTATIONS) {
     if (!layout[o]) continue;
@@ -313,7 +318,16 @@ export function heldNames(key, input) {
 
 // ---------------------------------------------------------------- page side
 // getWindow: returns the game's window (or null before it is loaded).
-export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coarse)').matches, onChange = () => {} }) {
+// CSS for the menu button's user offset and size (like the 3DS layout editor: translate + scale).
+export function menuStyle(layout, w, h) {
+  const v = layout[orientationOf(w, h)]?.[MENU.id];
+  return {
+    translate: v && (v.x || v.y) ? `${(v.x * w).toFixed(1)}px ${(v.y * h).toFixed(1)}px` : '',
+    scale: v && v.s !== 1 ? String(v.s) : '',
+  };
+}
+
+export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(pointer: coarse)').matches, onChange = () => {} }) {
   let layout = loadPcLayout();
   let editing = false;
   let selected = null;
@@ -403,6 +417,16 @@ export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coar
     el.addEventListener('lostpointercapture', up);
     el.addEventListener('contextmenu', (event) => event.preventDefault());
   }
+  // The menu button: opens the menu normally (the page's click handler), moved while adjusting.
+  if (menu) {
+    menu.addEventListener('pointerdown', (event) => {
+      if (!editing) return;
+      event.preventDefault();
+      try { menu.setPointerCapture?.(event.pointerId); } catch { /* pointer already gone */ }
+      startDrag(MENU.id, menu, event);
+    });
+    menu.addEventListener('click', (event) => { if (editing) event.stopImmediatePropagation(); }, true);
+  }
   function rebuild() {
     releaseAll();
     for (const el of elements.values()) el.remove();
@@ -433,6 +457,14 @@ export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coar
   function endDrag() {
     if (!drag) return;
     drag.el.removeEventListener('pointermove', onDrag);
+    if (drag.id === MENU.id) {
+      // keep the menu button on the screen
+      const r = menu.getBoundingClientRect();
+      const dx = r.left < 0 ? -r.left : r.right > drag.w ? drag.w - r.right : 0;
+      const dy = r.top < 0 ? -r.top : r.bottom > drag.h ? drag.h - r.bottom : 0;
+      const v = layout[drag.o][MENU.id];
+      if (dx || dy) layout[drag.o] = { ...layout[drag.o], [MENU.id]: { ...v, x: v.x + dx / drag.w, y: v.y + dy / drag.h } };
+    }
     drag = null;
     commit(normalizePcLayout(layout));
   }
@@ -444,7 +476,7 @@ export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coar
     if (rebuildButtons) rebuild(); else apply();
     notify();
   }
-  const definition = (id) => (id === DPAD.id ? DPAD : buttonsOf(layout).find((b) => b.id === id) || null);
+  const definition = (id) => (id === DPAD.id ? DPAD : id === MENU.id ? MENU : buttonsOf(layout).find((b) => b.id === id) || null);
   function notify() {
     onChange({ editing, selected, button: selected ? definition(selected) : null, scale: scaleOf(selected),
       dpadVisible: layout.dpadVisible !== false, count: buttonsOf(layout).length });
@@ -452,6 +484,7 @@ export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coar
   function select(id) {
     selected = id;
     for (const [k, el] of elements) el.classList.toggle('selected', editing && k === id);
+    menu?.classList.toggle('selected', editing && id === MENU.id);
     notify();
   }
   const scaleOf = (id) => (id ? layout[orientationOf(innerWidth, innerHeight)]?.[id]?.s ?? 1 : 1);
@@ -471,6 +504,11 @@ export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coar
         // Long labels shrink to stay on one line inside the button.
         fontSize: `${Math.round(Math.min(Math.min(p.width, p.height) * 0.27, (p.width * 0.8) / chars))}px` });
       el.classList.toggle('selected', editing && id === selected);
+    }
+    if (menu) {
+      Object.assign(menu.style, menuStyle(layout, w, h));
+      menu.classList.toggle('editing', editing);
+      menu.classList.toggle('selected', editing && selected === MENU.id);
     }
   }
   addEventListener('resize', () => { releaseAll(); apply(); notify(); });
@@ -505,12 +543,12 @@ export function initPcPad({ root, getWindow, coarse = matchMedia('(pointer: coar
       return r.id;
     },
     remove(id = selected) {
-      if (!id || id === DPAD.id) return;
+      if (!id || id === DPAD.id || id === MENU.id) return;
       commit(removeButton(layout, id), true);
       select(buttonsOf(layout)[0]?.id || DPAD.id);
     },
     update(id, changes) {
-      if (!id || id === DPAD.id) return;
+      if (!id || id === DPAD.id || id === MENU.id) return;
       commit(updateButton(layout, id, changes), true);
       select(id);
     },

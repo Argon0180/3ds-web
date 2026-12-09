@@ -7,7 +7,7 @@
 // (games/<id>/...) and its saves are kept there; no Service Worker.
 import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
 import { fetchLanGames, LAN_ID_RE, loadLanAddress, loadLanToken, OFFLINE_TEXT, syncWorkerConfig } from './gaemboy3ds-lan.js?v=26';
-import { DPAD, initPcPad, KEYBOARD_KEYS, keyLabel } from './gaemboy3ds-rpgmz-pad.js?v=26';
+import { DPAD, MENU, initPcPad, KEYBOARD_KEYS, keyLabel } from './gaemboy3ds-rpgmz-pad.js?v=26';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('game');
@@ -76,7 +76,7 @@ async function mainLan() {
   if (!LAN_ID_RE.test(lan)) { show('ゲームが指定されていません。<a href="/">一覧へ戻る</a>', true); return; }
   $('import-box').hidden = true;
   $('save-note').textContent = 'セーブはPC側（このゲーム専用のフォルダー）に保存されます。PCのサーバーを止めるとセーブ・ロードできません。';
-  $('menu-home').textContent = 'ゲーム一覧へ戻る';
+  $('menu-home').querySelector('span').textContent = 'ゲーム一覧へ戻る';
   const res = await fetch('/api/games', { cache: 'no-store' });
   if (res.status === 401) { location.href = '/'; return; }
   const game = res.ok ? (await res.json()).find((g) => g.id === lan) : null;
@@ -183,12 +183,13 @@ function stopCapture() {
 function startPad() {
   pad = initPcPad({
     root: $('pad'),
+    menu: $('menu-btn'),
     getWindow: () => frame.contentWindow,
     onChange: ({ editing, selected, button, scale, dpadVisible }) => {
       $('pad-editor').hidden = !editing;
       if (!editing) { stopCapture(); return; }
-      const isDpad = selected === DPAD.id;
-      $('pad-editor-name').textContent = isDpad ? DPAD.name : button ? `「${button.label}」` : '';
+      const isDpad = selected === DPAD.id || selected === MENU.id;
+      $('pad-editor-name').textContent = isDpad ? button.name : button ? `「${button.label}」` : '';
       $('pad-scale').value = String(Math.round(scale * 100));
       $('pad-scale-value').textContent = `${Math.round(scale * 100)}%`;
       $('pad-dpad').checked = dpadVisible;
@@ -202,8 +203,8 @@ function startPad() {
   $('pad-visible').checked = pad.visible;
 }
 $('pad-visible').onchange = (event) => pad?.setVisible(event.target.checked);
-$('pad-adjust').onclick = () => { menu.close(); $('menu-btn').hidden = true; pad?.enter(); };
-$('pad-done').onclick = () => { stopCapture(); pad?.exit(); $('menu-btn').hidden = false; $('pad-visible').checked = pad.visible; frame.focus(); };
+$('pad-adjust').onclick = () => { menu.close(); pad?.enter(); };
+$('pad-done').onclick = () => { stopCapture(); pad?.exit(); $('pad-visible').checked = pad.visible; frame.focus(); };
 $('pad-reset').onclick = () => {
   if (confirm('ボタンの数・ラベル・キーと配置（縦・横とも）を初期の状態に戻します。')) { stopCapture(); pad?.reset(); }
 };
