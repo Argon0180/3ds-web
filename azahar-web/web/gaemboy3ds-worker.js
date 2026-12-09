@@ -243,8 +243,8 @@ function instrumentFileReads() {
       } catch (err) {
         if (err?.name !== 'NotReadableError' || attempt >= RETRY_MS.length) {
           if (err?.name === 'NotReadableError') {
-            throw new Error('Safari non riesce più a leggere il file del gioco (NotReadableError). ' +
-              'Ricarica la pagina e riapri il gioco; se succede spesso copia la ROM in «Sul mio iPhone».');
+            throw new Error('Safariがゲームファイルを読めなくなりました（NotReadableError）。' +
+              'ページを再読み込みしてゲームを開き直してください。繰り返す場合は、ゲームを「このiPhone内」にコピーしてください。');
           }
           throw err;
         }
@@ -442,7 +442,7 @@ setInterval(() => {
 function syncSaves(reason) {
   const run = async () => {
     try {
-      if (!mod || storageError) throw new Error(storageError || 'Emulatore non disponibile.');
+      if (!mod || storageError) throw new Error(storageError || 'エミュレーターを使用できません。');
       await new Promise((resolve, reject) => {
         mod.FS.syncfs(false, (err) => err ? reject(err) : resolve());
       });
@@ -461,7 +461,7 @@ function ensurePath(FS, dir) {
   for (const part of dir.split('/').filter(Boolean)) {
     cur += `/${part}`;
     if (!FS.analyzePath(cur).exists) FS.mkdir(cur);
-    if (!FS.isDir(FS.stat(cur).mode)) throw new Error(`Non è una cartella: ${cur}`);
+    if (!FS.isDir(FS.stat(cur).mode)) throw new Error(`フォルダーではありません: ${cur}`);
   }
 }
 
@@ -488,7 +488,7 @@ function callWithStrings(strings, callback) {
     for (const text of strings) {
       const bytes = new TextEncoder().encode(text);
       const pointer = mod._malloc(bytes.length + 1);
-      if (!pointer) throw new Error('Memoria insufficiente.');
+      if (!pointer) throw new Error('メモリが足りません。');
       pointers.push(pointer);
       const heap = new Uint8Array(mod.wasmMemory.buffer);
       heap.set(bytes, pointer);
@@ -503,7 +503,7 @@ function callWithStrings(strings, callback) {
 const stateDir = () => `${SAVES}/web-states/${gameKey}`;
 const cheatPath = () => `${SAVES}/web-cheats/${gameKey}.json`;
 function slotPath(slot) {
-  if (!Number.isInteger(slot) || slot < 1 || slot > SLOT_COUNT) throw new Error('Slot non valido.');
+  if (!Number.isInteger(slot) || slot < 1 || slot > SLOT_COUNT) throw new Error('スロットの番号が正しくありません。');
   return `${stateDir()}/slot-${slot}.gb3dsstate`;
 }
 
@@ -519,7 +519,7 @@ function listSlots() {
 
 function listCheats() {
   const count = mod._gb3ds_cheat_count();
-  if (count < 0) throw new Error('Gioco non in esecuzione.');
+  if (count < 0) throw new Error('ゲームが実行されていません。');
   return Array.from({ length: count }, (_, index) => ({
     name: mod.UTF8ToString(mod._gb3ds_cheat_name(index)),
     code: mod.UTF8ToString(mod._gb3ds_cheat_code(index)),
@@ -531,11 +531,11 @@ function addCheat(cheat, validateOnly = false) {
   if (!cheat || typeof cheat.name !== 'string' || typeof cheat.code !== 'string' ||
       typeof cheat.enabled !== 'boolean' || cheat.name.length > 128 ||
       cheat.code.length > 65536 || !cheat.name.trim()) {
-    throw new Error('Nome o codice cheat non valido.');
+    throw new Error('チートの名前かコードが正しくありません。');
   }
   const ok = callWithStrings([cheat.name, cheat.code], (name, code) =>
     mod._gb3ds_cheat_add(name, code, validateOnly ? -1 : Number(cheat.enabled)));
-  if (!ok) throw new Error(`Codice Gateway non valido: ${cheat.name}.`);
+  if (!ok) throw new Error(`Gatewayコードが正しくありません: ${cheat.name}`);
 }
 
 function restoreCheats() {
@@ -543,7 +543,7 @@ function restoreCheats() {
   if (!mod.FS.analyzePath(path).exists) return;
   const data = JSON.parse(mod.FS.readFile(path, { encoding: 'utf8' }));
   if (data.version !== 1 || data.gameKey !== gameKey || !Array.isArray(data.cheats) ||
-      data.cheats.length > 256) throw new Error('Il file dei cheat non è valido.');
+      data.cheats.length > 256) throw new Error('チートのファイルが正しくありません。');
   for (const cheat of data.cheats) addCheat(cheat, true);
   mod._gb3ds_cheat_clear();
   for (const cheat of data.cheats) addCheat(cheat);
@@ -558,7 +558,7 @@ async function persistCheats() {
     mod.FS.rename(temporary, path);
     await syncSaves('cheat');
   } catch (err) {
-    throw new Error(`Cheat applicati, ma non salvati nel browser: ${err}`);
+    throw new Error(`チートを適用しましたが、ブラウザー内に保存できませんでした: ${err}`);
   }
 }
 
@@ -573,7 +573,7 @@ function collectBackupEntries() {
     if (excluded.has(relative)) return;
     const absolute = relative ? `${SAVES}/${relative}` : SAVES;
     const stat = mod.FS.lstat(absolute);
-    if (mod.FS.isLink(stat.mode)) throw new Error(`Link simbolico non esportabile: ${relative}`);
+    if (mod.FS.isLink(stat.mode)) throw new Error(`リンクは書き出せません: ${relative}`);
     if (mod.FS.isDir(stat.mode)) {
       for (const name of mod.FS.readdir(absolute)) {
         if (name !== '.' && name !== '..') visit(relative ? `${relative}/${name}` : name);
@@ -582,10 +582,10 @@ function collectBackupEntries() {
       if (relative.endsWith('.tmp')) return;
       bytes += stat.size;
       if (bytes > MAX_BACKUP_BYTES) throw new Error('通常セーブの合計が31MBを超えています。ステートはZIPに含めません。');
-      if (entries.length >= 65535) throw new Error('Troppi file nel backup.');
+      if (entries.length >= 65535) throw new Error('バックアップのファイル数が多すぎます。');
       entries.push({ name: relative, data: mod.FS.readFile(absolute), modified: stat.mtime });
     } else {
-      throw new Error(`Tipo di file non esportabile: ${relative}`);
+      throw new Error(`書き出せない種類のファイルです: ${relative}`);
     }
   }
   visit('');
@@ -593,8 +593,8 @@ function collectBackupEntries() {
 }
 
 async function command(action, data) {
-  if (!mod) throw new Error('Emulatore non ancora pronto.');
-  if (storageError) throw new Error(`Salvataggi non disponibili: ${storageError}`);
+  if (!mod) throw new Error('エミュレーターの準備が終わっていません。');
+  if (storageError) throw new Error(`セーブ領域を使用できません: ${storageError}`);
   switch (action) {
     case 'sync-saves':
       await syncSaves('cambio gioco');
@@ -608,49 +608,49 @@ async function command(action, data) {
       const ok = callWithStrings([temporary], (name) => mod._gb3ds_save_state_file(name));
       if (!ok) {
         if (mod.FS.analyzePath(temporary).exists) mod.FS.unlink(temporary);
-        throw new Error('Il core non è riuscito a creare lo stato. Controlla il log.');
+        throw new Error('ステートを作成できませんでした。ログを確認してください。');
       }
       mod.FS.rename(temporary, path);
       try {
         await syncSaves('save state');
       } catch (err) {
-        throw new Error(`Stato creato, ma non salvato nel browser: ${err}`);
+        throw new Error(`ステートを作成しましたが、ブラウザー内に保存できませんでした: ${err}`);
       }
       return { slots: listSlots() };
     }
     case 'load-state': {
       const path = slotPath(data.slot);
-      if (!mod.FS.analyzePath(path).exists) throw new Error('Slot vuoto.');
+      if (!mod.FS.analyzePath(path).exists) throw new Error('このスロットは空きです。');
       const ok = callWithStrings([path], (name) => mod._gb3ds_load_state_file(name));
-      if (!ok) throw new Error('Stato incompatibile o danneggiato. Controlla il log.');
+      if (!ok) throw new Error('ステートが壊れているか、互換性がありません。ログを確認してください。');
       return { slots: listSlots() };
     }
     case 'delete-state': {
       const path = slotPath(data.slot);
-      if (!mod.FS.analyzePath(path).exists) throw new Error('Slot vuoto.');
+      if (!mod.FS.analyzePath(path).exists) throw new Error('このスロットは空きです。');
       mod.FS.unlink(path);
       try {
         await syncSaves('eliminazione stato');
       } catch (err) {
-        throw new Error(`Stato eliminato nella sessione, ma non nel browser: ${err}`);
+        throw new Error(`ステートを削除しましたが、ブラウザー内からは削除できませんでした: ${err}`);
       }
       return { slots: listSlots() };
     }
     case 'cheats':
       return { cheats: listCheats() };
     case 'add-cheat':
-      if (mod._gb3ds_cheat_count() >= 256) throw new Error('Limite di 256 cheat raggiunto.');
+      if (mod._gb3ds_cheat_count() >= 256) throw new Error('チートは256個までです。');
       addCheat({ name: data.name.trim(), code: data.code, enabled: !!data.enabled });
       await persistCheats();
       return { cheats: listCheats() };
     case 'toggle-cheat':
       if (!mod._gb3ds_cheat_set_enabled(data.index, Number(!!data.enabled))) {
-        throw new Error('Cheat non trovato.');
+        throw new Error('チートが見つかりません。');
       }
       await persistCheats();
       return { cheats: listCheats() };
     case 'delete-cheat':
-      if (!mod._gb3ds_cheat_remove(data.index)) throw new Error('Cheat non trovato.');
+      if (!mod._gb3ds_cheat_remove(data.index)) throw new Error('チートが見つかりません。');
       await persistCheats();
       return { cheats: listCheats() };
     case 'export-saves': {
@@ -661,7 +661,7 @@ async function command(action, data) {
       return { archive, files: entries.length };
     }
     default:
-      throw new Error(`Operazione sconosciuta: ${action}`);
+      throw new Error(`不明な操作です: ${action}`);
   }
 }
 
@@ -680,8 +680,8 @@ async function createWithMemoryRetry(options) {
       const isMemory = err instanceof RangeError || /\bMemory\b|out of memory/i.test(String(err?.stack || err));
       if (!isMemory) throw err;
       if (attempt >= MEMORY_RETRY_MS.length) {
-        throw new Error('Safari non ha concesso la memoria necessaria. Chiudi le altre schede, ' +
-          'chiudi e riapri Safari, poi riprova.');
+        throw new Error('Safariが必要なメモリを確保できませんでした。ほかのタブを閉じ、' +
+          'Safari（またはアプリ）を開き直してから試してください。');
       }
       logLine(`[gaemboy] allocazione memoria fallita, nuovo tentativo tra ${MEMORY_RETRY_MS[attempt]} ms`);
       await new Promise((r) => setTimeout(r, MEMORY_RETRY_MS[attempt]));
@@ -803,7 +803,7 @@ self.onmessage = async ({ data }) => {
       try {
         restoreCheats();
       } catch (err) {
-        post('warning', { message: `Impossibile ripristinare i cheat: ${err.message || err}` });
+        post('warning', { message: `チートを復元できません: ${err.message || err}` });
       }
     }
     setInterval(() => {

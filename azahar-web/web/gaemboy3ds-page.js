@@ -15,11 +15,11 @@ const OFF = {
 import {
   forgetRootHandle, gamesFromFileList, loadRootHandle, metadataOf, openGame, saveRootHandle, scanDirectoryHandle,
 } from './gaemboy3ds-library.js?v=26';
-import { bindTouchControls } from './gaemboy3ds-touch.js?v=26';
+import { bindTouchControls, mergeTouchControls } from './gaemboy3ds-touch.js?v=26';
 import { createAudioController, describeAudio } from './gaemboy3ds-audio.js?v=26';
 
 const STATE_SIZE = 360;
-const STATUS = ['avvio', 'caricamento…', 'in esecuzione', 'errore'];
+const STATUS = ['起動中', '読込中…', '実行中', 'エラー'];
 const NATIVE_FPS = 59.83;
 const AUDIO_HZ = 32728;
 // libretro joypad ids: B0 Y1 Select2 Start3 Up4 Down5 Left6 Right7 A8 X9 L10 R11 ZL12 ZR13 Home14
@@ -39,7 +39,12 @@ const PAD_DEADZONE = 0.15;
 const $ = (id) => document.getElementById(id);
 const canvas = $('screen');
 const gameMenu = $('game-menu');
-const touchControls = bindTouchControls($('touch-controls'));
+// The pad below the screens and the L/ZL/R/ZR buttons beside the bottom screen are two touch roots
+// with the same pointer handling (gaemboy3ds-touch.js); their states are merged every frame.
+const touchControls = mergeTouchControls(bindTouchControls($('touch-controls')), bindTouchControls($('shoulder-controls')));
+function setTouchDisabled(disabled) {
+  $('touch-controls').disabled = $('shoulder-controls').disabled = disabled;
+}
 const urlParams = new URLSearchParams(location.search);
 // WebGL2 (GPU) everywhere, Safari included; ?sw forces the much slower software renderer.
 const useSw = urlParams.has('sw');
@@ -72,11 +77,11 @@ setInterval(() => {
 }, 500);
 // Italian hints for the core messages a user hits with real game dumps.
 const HINTS = [
-  [/encrypted/i, 'Il gioco è criptato: Azahar richiede un dump decrittato della tua cartuccia (es. GodMode9 → "Decrypt").'],
-  [/obtain loader|not supported|invalid format/i, 'Formato non riconosciuto: usa .3ds/.cci/.cxi/.app decrittati o un homebrew .3dsx (i .cia vanno prima installati).'],
-  [/GBA Virtual Console/i, 'I titoli GBA Virtual Console non sono supportati da Azahar.'],
-  [/system archive/i, 'Il gioco richiede file di sistema del 3DS che non sono inclusi.'],
-  [/ROM metadata/i, 'Il file non sembra un gioco 3DS valido (danneggiato, troncato o di un altro sistema).'],
+  [/encrypted/i, 'ゲームが暗号化されています。Azaharでは、自分のカードから復号して吸い出したデータ（例: GodMode9 の「Decrypt」）が必要です。'],
+  [/obtain loader|not supported|invalid format/i, '対応していない形式です。復号済みの .3ds/.cci/.cxi/.app か、自作ソフトの .3dsx を使ってください（.cia は先にインストールが必要です）。'],
+  [/GBA Virtual Console/i, 'GBAのバーチャルコンソールのソフトはAzaharでは動きません。'],
+  [/system archive/i, 'このゲームには、含まれていない3DS本体のシステムファイルが必要です。'],
+  [/ROM metadata/i, '3DSのゲームとして読めないファイルです（破損、途中で切れている、または別の機種のファイル）。'],
   [/contesto WebGL2/i, 'WebGLを作成できません。GPUのリセットが続くと、ブラウザーがWebGLを一時的に禁止することがあります。' +
     'ブラウザーのウィンドウをすべて閉じて起動し直してから試してください。'],
 ];
@@ -106,10 +111,10 @@ function notice(text, kind = 'info') {
 }
 
 if (useSw) {
-  notice(`Renderer software forzato da ?sw: i giochi 3D pesanti girano molto più lenti. Per WebGL2 (GPU, consigliato) apri ${location.origin}${location.pathname}`, 'bad');
+  notice(`?sw によりソフトウェア描画（CPU）で動かしています。重い3Dゲームはかなり遅くなります。通常のGPU描画（WebGL2）は ${location.origin}${location.pathname} を開いてください。`, 'bad');
 }
 if (!crossOriginIsolated) {
-  notice('La pagina non è cross-origin isolated (servono header COOP/COEP): i thread WASM non possono partire.', 'bad');
+  notice('このページはクロスオリジン分離されていません（COOP/COEPヘッダーが必要）。エミュレーターのスレッドを起動できません。ページを開き直してください。', 'bad');
 }
 
 let worker = null;
@@ -137,9 +142,9 @@ function featureMessage(message, error = false) {
 
 function refreshFeatureControls() {
   const running = !!memory && readI('status') === 2;
-  $('touch-controls').disabled = !running || gameMenu.open;
-  $('back-library').disabled = featureBusy || mediaBusy;
-  $('storage-actions').disabled = $('cheat-actions').disabled = !running || !storageAvailable || featureBusy;
+  setTouchDisabled(!running || gameMenu.open);
+  $('back-library').disabled = $('leave-game').disabled = featureBusy || mediaBusy;
+  $('storage-actions').disabled = $('save-actions').disabled = $('cheat-actions').disabled = !running || !storageAvailable || featureBusy;
   $('media-actions').disabled = !running || mediaBusy;
   const selected = slots.find((slot) => slot.slot === Number($('state-slot').value));
   $('state-save').disabled = !selected;
@@ -170,8 +175,8 @@ function renderSlots(items) {
   for (const slot of items) {
     const option = $('state-slot').querySelector(`option[value="${slot.slot}"]`);
     option.textContent = slot.exists
-      ? `Slot ${slot.slot} — ${new Date(slot.modified).toLocaleString()}`
-      : `Slot ${slot.slot} — vuoto`;
+      ? `スロット${slot.slot} — ${new Date(slot.modified).toLocaleString('ja-JP')}`
+      : `スロット${slot.slot} — 空き`;
   }
   refreshFeatureControls();
 }
@@ -187,7 +192,7 @@ function renderCheats(items) {
     enabled.type = 'checkbox';
     enabled.checked = cheat.enabled;
     enabled.addEventListener('change', async () => {
-      const result = await performFeature('toggle-cheat', { index, enabled: enabled.checked }, 'Cheat aggiornato.');
+      const result = await performFeature('toggle-cheat', { index, enabled: enabled.checked }, 'チートを更新しました。');
       if (!result) enabled.checked = cheat.enabled;
     });
     label.append(enabled, document.createTextNode(cheat.name));
@@ -196,10 +201,10 @@ function renderCheats(items) {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'alt';
-    remove.textContent = 'Elimina';
+    remove.textContent = '削除';
     remove.addEventListener('click', () => {
-      if (confirm(`Eliminare il cheat "${cheat.name}"?`)) {
-        performFeature('delete-cheat', { index }, 'Cheat eliminato.');
+      if (confirm(`チート「${cheat.name}」を削除しますか？`)) {
+        performFeature('delete-cheat', { index }, 'チートを削除しました。');
       }
     });
     item.append(label, code, remove);
@@ -226,7 +231,7 @@ async function performFeature(action, data = {}, success = '') {
         if (current.slots) renderSlots(current.slots);
         if (current.cheats) renderCheats(current.cheats);
       } catch (refreshError) {
-        message += ` Impossibile aggiornare la lista: ${refreshError.message || refreshError}`;
+        message += ` 一覧を更新できません: ${refreshError.message || refreshError}`;
       }
     }
     featureMessage(message, true);
@@ -290,32 +295,33 @@ function boot(file, opts = {}) {
   if (audio.fix) audio.unlock('ゲーム起動');
   for (const id of ['demo', 'demo3d']) $(id).disabled = true;
   $('pick').disabled = true;
-  $('rom-info').textContent = `${name} · ${(file.size / 1048576).toFixed(1)} MB · letto in locale, nessun upload`;
+  if ($('home-menu').open) $('home-menu').close();
+  $('rom-info').textContent = `${name} · ${(file.size / 1048576).toFixed(1)} MB · 端末内で読み込み（アップロードなし）`;
   log(`Avvio ${name} (${(file.size / 1048576).toFixed(1)} MB)…`);
   const t0 = performance.now();
   worker = new Worker('./gaemboy3ds-worker.js?v=26', { type: 'module' });
-  $('selection-view').hidden = $('selection-footer').hidden = true;
+  $('selection-view').hidden = true;
   $('game-view').hidden = false;
   document.body.classList.add('playing');
-  $('game-title').textContent = name;
+  $('game-title').textContent = opts.title || name.replace(/\.(3ds|cci|cxi|app|3dsx|elf|axf)$/i, '');
   $('notice').hidden = true;
-  $('game-status').textContent = 'Caricamento…';
+  $('game-status').textContent = '読込中…';
   canvas.focus({ preventScroll: true });
   window.scrollTo(0, 0);
   renderLibrary();
   worker.onerror = (e) => {
-    stopEmulation(`Errore interno: ${e.message || 'sconosciuto'}`);
-    const msg = `${e.message || 'errore sconosciuto'} (${e.filename || '?'}:${e.lineno || '?'})`;
+    stopEmulation(`内部エラー: ${e.message || '不明'}`);
+    const msg = `${e.message || '不明なエラー'} (${e.filename || '?'}:${e.lineno || '?'})`;
     log(`[worker] ${msg}`);
-    $('game-status').textContent = 'Errore: apri il Menu per cambiare gioco.';
+    $('game-status').textContent = 'エラー: メニューからゲームを変更してください。';
     resetInput();
-    $('touch-controls').disabled = true;
-    notice(`Il worker dell'emulatore si è interrotto: ${msg}`, 'bad');
-    failRequests(`Worker interrotto: ${msg}`);
+    setTouchDisabled(true);
+    notice(`エミュレーターの処理が止まりました: ${msg}`, 'bad');
+    failRequests(`処理が止まりました: ${msg}`);
   };
   worker.onmessageerror = () => {
     log('[worker] messaggio non deserializzabile');
-    failRequests('Risposta del worker non leggibile.');
+    failRequests('エミュレーターの応答を読めません。');
   };
   worker.onmessage = ({ data }) => {
     switch (data.type) {
@@ -325,8 +331,8 @@ function boot(file, opts = {}) {
         logTotal = data.total;
         break;
       case 'error':
-        $('game-status').textContent = 'Caricamento non riuscito: apri il Menu per cambiare gioco.';
-        notice(`Errore nel caricamento del modulo: ${data.message}`, 'bad');
+        $('game-status').textContent = '読み込めませんでした。メニューからゲームを変更してください。';
+        notice(`エミュレーターの読み込みでエラーが発生しました: ${data.message}`, 'bad');
         log(`[errore] ${data.message}`);
         failRequests(data.message);
         break;
@@ -364,22 +370,22 @@ function boot(file, opts = {}) {
         onPerf(data);
         break;
       case 'saved':
-        $('s-saves').textContent = data.ok ? `ok ${new Date().toLocaleTimeString()}` : `errore: ${data.error}`;
-        if (!data.ok) notice(`Impossibile conservare i salvataggi nel browser: ${data.error}`, 'bad');
+        $('s-saves').textContent = data.ok ? `保存済み ${new Date().toLocaleTimeString('ja-JP')}` : `エラー: ${data.error}`;
+        if (!data.ok) notice(`ブラウザー内にセーブを保存できません: ${data.error}`, 'bad');
         break;
       case 'ready':
         memory = data.memory;
         base = data.state;
         cameraBuffer = data.cameraBuffer;
         if (data.stateSize !== STATE_SIZE) {
-          notice(`Struct condivisa incoerente (${data.stateSize} B, attesi ${STATE_SIZE}): ricompila.`, 'bad');
+          notice(`共有データの大きさが一致しません（${data.stateSize} B、期待値 ${STATE_SIZE}）。ビルドをやり直す必要があります。`, 'bad');
           return;
         }
         log(`Modulo WASM pronto in ${(performance.now() - t0).toFixed(0)} ms`);
         bench.startedAt = performance.now();
         for (const id of ['throttle', 'audio', 'save']) $(id).disabled = false;
         storageAvailable = !data.storageError;
-        if (data.storageError) featureMessage(`Salvataggi non disponibili: ${data.storageError}`, true);
+        if (data.storageError) featureMessage(`セーブ領域を使用できません: ${data.storageError}`, true);
         refreshFeatureControls();
         if (storageAvailable && readI('status') === 2) initializeFeatures();
         initAudio();
@@ -513,25 +519,25 @@ function updateStats() {
   const buffered = (readI('audioWrite') - readI('audioRead')) >>> 0;
   $('s-status').textContent = stopped ? `停止 (${stopped})` : (STATUS[status] ?? status);
   $('game-status').textContent = stopped ? '停止しました。ページを再読み込みしてください。'
-    : status === 2 ? (!live && frames > 0 ? '応答なし（フレーム停止中）' : romCopyPct != null && romCopyPct < 100 ? `Prima partita: copia locale del gioco ${romCopyPct}%` : '')
-    : status === 3 ? 'Errore: apri il Menu per cambiare gioco.' : 'Caricamento…';
-  $('s-renderer').textContent = ctx ? 'Software (CPU)' : 'WebGL2 (GPU)';
+    : status === 2 ? (!live && frames > 0 ? '応答なし（フレーム停止中）' : romCopyPct != null && romCopyPct < 100 ? `初回のみ: ゲームを端末内にコピー中 ${romCopyPct}%` : '')
+    : status === 3 ? 'エラー: メニューからゲームを変更してください。' : '読込中…';
+  $('s-renderer').textContent = ctx ? 'ソフトウェア（CPU）' : 'WebGL2（GPU）';
   $('s-status').className = stopped || status === 3 ? 'bad' : status === 2 ? 'good' : 'mid';
   $('s-load').textContent = readF('loadMs') ? `${readF('loadMs').toFixed(0)} ms` : '—';
   $('s-frames').textContent = frames;
   $('s-fps').textContent = live ? fps.toFixed(1) : '— (停止中)';
   $('s-speed').textContent = live ? `${speed.toFixed(0)}%` : '—';
   $('s-speed').className = speed >= 95 ? 'good' : speed >= 60 ? 'mid' : 'bad';
-  $('s-ms').textContent = live ? `${avgMs.toFixed(1)} ms (budget 16,7)` : '—';
+  $('s-ms').textContent = live ? `${avgMs.toFixed(1)} ms（目安 16.7）` : '—';
   $('s-audio').textContent = audio
-    ? `${(audio / AUDIO_HZ).toFixed(1)} s · buffer ${((1000 * buffered) / AUDIO_HZ).toFixed(0)} ms${audioOn ? '' : ' · muto'}`
-    : `nessun campione${audioOn ? '' : ' · muto'}`;
-  $('s-input').textContent = padName ? `tastiera + ${padName.slice(0, 28)}` : 'tastiera + touch';
-  $('s-mem').textContent = `${navigator.hardwareConcurrency} core · ${(memory.buffer.byteLength / 1048576).toFixed(0)} MB`;
+    ? `${(audio / AUDIO_HZ).toFixed(1)} 秒 · バッファ ${((1000 * buffered) / AUDIO_HZ).toFixed(0)} ms${audioOn ? '' : ' · 消音'}`
+    : `音声データなし${audioOn ? '' : ' · 消音'}`;
+  $('s-input').textContent = padName ? `キーボード + ${padName.slice(0, 28)}` : 'キーボード + タッチ';
+  $('s-mem').textContent = `${navigator.hardwareConcurrency} コア · ${(memory.buffer.byteLength / 1048576).toFixed(0)} MB`;
   if (now - logRate.t >= 2000) {
     logRate = { t: now, total: logTotal, perSec: ((logTotal - logRate.total) * 1000) / (now - logRate.t) };
   }
-  $('s-log').textContent = `${logRate.perSec.toFixed(0)} righe/s`;
+  $('s-log').textContent = `${logRate.perSec.toFixed(0)} 行/秒`;
   $('s-log').className = logRate.perSec > 50 ? 'mid' : '';
   const msgSeq = readI('messageSeq');
   if (msgSeq !== lastMsgSeq) {
@@ -541,7 +547,7 @@ function updateStats() {
     log(`[core] ${msg}`);
     notice(msg, status === 3 || /encrypt|fail|error|unable|not supported/i.test(msg) ? 'bad' : 'info');
   }
-  if (status === 3 && $('notice').hidden) notice('Il core non è riuscito a caricare il file (Menu → Avanzate).', 'bad');
+  if (status === 3 && $('notice').hidden) notice('ゲームファイルを読み込めませんでした（メニュー →「詳細情報」でログを確認できます）。', 'bad');
   bench.frames.push({ t: elapsed, frames, fps: live ? fps : 0, avgMs, audioSeconds: audio / AUDIO_HZ, status, live, stopped });
   if (bench.frames.length > 4000) bench.frames.splice(0, bench.frames.length - 4000);
   checkFreeze(status, frames, now);
@@ -553,10 +559,10 @@ let stopped = null;
 const frameClock = { frames: -1, at: 0 };
 function stopEmulation(reason) {
   if (stopped) return;
-  stopped = reason || 'errore';
+  stopped = reason || 'エラー';
   watchdog.reported = true;
   resetInput();
-  $('touch-controls').disabled = true;
+  setTouchDisabled(true);
 }
 
 // Watchdog: the stats above are read from shared memory, so they keep updating even when the
@@ -568,7 +574,7 @@ function checkFreeze(status, frames, now) {
     // Only a counter that moves past the frame where the freeze was reported is a real resume.
     if (watchdog.reported && status === 2 && watchdog.frozenAt >= 0 && frames > watchdog.frozenAt) {
       log(`[watchdog] l'emulazione è ripartita (frame ${watchdog.frozenAt} → ${frames})`);
-      notice('L\'emulazione è ripartita.', 'info');
+      notice('エミュレーションが再開しました。', 'info');
     }
     watchdog.frames = frames;
     watchdog.since = now;
@@ -580,7 +586,7 @@ function checkFreeze(status, frames, now) {
     watchdog.reported = true;
     watchdog.frozenAt = frames;
     log(`[watchdog] nessun frame da ${((now - watchdog.since) / 1000).toFixed(1)} s (fermo a ${frames})`);
-    notice(`L'emulazione sembra bloccata (frame fermi a ${frames}). Apri Menu → Avanzate per scaricare il log.`, 'bad');
+    notice(`エミュレーションが止まっているようです（フレーム ${frames} で停止）。メニュー →「詳細情報」→「ログを書き出す」で記録できます。`, 'bad');
   }
 }
 
@@ -595,9 +601,9 @@ function onPerf(p) {
   const glTotal = Object.values(p.gl).reduce((a, b) => a + b, 0);
   const links = p.compiles.linkProgram || 0;
   const el = $('s-perf');
-  el.textContent = `GL ${glTotal.toFixed(0)} ms/s · shader ${(p.gl.shader || 0).toFixed(0)} ms` +
-    `${links ? ` (${links} link)` : ''} · file ${p.fileMs} ms` +
-    `${p.romCopy != null && p.romCopy < 100 ? ` · copia ROM ${p.romCopy}%` : ''} · frame max ${p.tickMax} ms`;
+  el.textContent = `GL ${glTotal.toFixed(0)} ms/秒 · シェーダー ${(p.gl.shader || 0).toFixed(0)} ms` +
+    `${links ? `（リンク ${links}）` : ''} · ファイル ${p.fileMs} ms` +
+    `${p.romCopy != null && p.romCopy < 100 ? ` · ゲームのコピー ${p.romCopy}%` : ''} · 最大 ${p.tickMax} ms`;
   el.className = p.tickMax > 100 ? 'bad' : p.tickMax > 34 ? 'mid' : '';
   for (const l of p.long) log(`[perf] chiamata lenta: ${l}`);
 }
@@ -662,15 +668,15 @@ function renderLibrary() {
     const item = document.createElement('li');
     const play = document.createElement('button');
     play.type = 'button';
-    play.textContent = 'Gioca';
+    play.textContent = '起動';
     play.disabled = !!worker;
     if (!library.live) play.title = hasDirectoryPicker
-      ? 'Chiede di nuovo il permesso di lettura e avvia il gioco'
-      : 'Apre la scelta della cartella: conferma la stessa cartella e il gioco parte';
+      ? '読み取りの許可をもう一度求めてから起動します'
+      : 'フォルダーの選択画面を開きます。同じフォルダーを選ぶと起動します';
     play.onclick = () => (library.live ? launchGame(game) : reconnectAndLaunch(game));
     const label = document.createElement('span');
     label.className = 'game';
-    label.textContent = game.path + (game.path === last ? '  · ultimo avviato' : '');
+    label.textContent = game.path + (game.path === last ? '  · 前回起動' : '');
     const meta = document.createElement('span');
     meta.className = 'meta';
     meta.textContent = formatSize(game.size);
@@ -682,13 +688,13 @@ function renderLibrary() {
 function showLibrary(result, live) {
   library = { ...result, live };
   const count = result.games.length;
-  const where = result.folderName ? `«${result.folderName}»` : 'la cartella';
-  let text = count ? `${count} ${count === 1 ? 'gioco' : 'giochi'} in ${where}.` : `Nessun gioco 3DS trovato in ${where}.`;
-  if (result.truncated) text += ' Elenco limitato ai primi 2000 file.';
+  const where = result.folderName ? `「${result.folderName}」` : 'フォルダー';
+  let text = count ? `${where}に${count}本あります。` : `${where}に3DSのゲームが見つかりません。`;
+  if (result.truncated) text += '（最初の2000ファイルまで表示）';
   if (!live) {
     text += hasDirectoryPicker
-      ? ' Premi «Riconnetti cartella» per leggerla di nuovo.'
-      : ' Premi «Gioca» e conferma la stessa cartella.';
+      ? '「フォルダーに再接続」で読み直します。'
+      : '「起動」を押して同じフォルダーを選んでください。';
   }
   libStatus(text);
   try {
@@ -702,15 +708,15 @@ async function scanRoot(requestAccess) {
   let permission = await rootHandle.queryPermission({ mode: 'read' });
   if (permission !== 'granted' && requestAccess) permission = await rootHandle.requestPermission({ mode: 'read' });
   if (permission !== 'granted') {
-    $('lib-refresh').textContent = 'Riconnetti cartella';
+    $('lib-refresh').textContent = 'フォルダーに再接続';
     const saved = readSavedMetadata();
     if (saved) showLibrary(saved, false);
-    else libStatus(`Cartella «${rootHandle.name}» memorizzata: premi «Riconnetti cartella» per leggerla.`);
+    else libStatus(`フォルダー「${rootHandle.name}」を記憶しています。「フォルダーに再接続」で読み込みます。`);
     renderLibrary();
     return;
   }
-  $('lib-refresh').textContent = 'Aggiorna';
-  libStatus('Lettura della cartella…');
+  $('lib-refresh').textContent = '更新';
+  libStatus('フォルダーを読んでいます…');
   showLibrary(await scanDirectoryHandle(rootHandle), true);
 }
 
@@ -730,7 +736,7 @@ async function reconnectAndLaunch(game) {
   ensureAudio('ライブラリ再接続');
   if (!hasDirectoryPicker) {
     pendingGamePath = game.path;
-    libStatus(`Conferma la cartella «${library.folderName || 'dei giochi'}» per avviare «${game.name}».`);
+    libStatus(`「${game.name}」を起動するには、フォルダー「${library.folderName || 'ゲーム'}」を選んでください。`);
     $('lib-dir').value = '';
     $('lib-dir').click();
     return;
@@ -741,7 +747,7 @@ async function reconnectAndLaunch(game) {
     try {
       await scanRoot(true);
     } catch (err) {
-      libStatus(`Impossibile leggere la cartella: ${err.message}`, true);
+      libStatus(`フォルダーを読めません: ${err.message}`, true);
       return;
     }
   }
@@ -752,7 +758,7 @@ function launchFromLibrary(path, size) {
   const candidates = library.games.filter((g) => g.path === path);
   const game = candidates.find((g) => g.size === size) || candidates[0];
   if (game) launchGame(game);
-  else libStatus(`«${path}» non è presente nella cartella selezionata: scegli il gioco dall'elenco aggiornato.`, true);
+  else libStatus(`「${path}」は選んだフォルダーにありません。更新した一覧からゲームを選んでください。`, true);
 }
 
 async function pickFolder() {
@@ -768,11 +774,11 @@ async function pickFolder() {
     try {
       await saveRootHandle(handle);
     } catch (err) {
-      libStatus(`La cartella non potrà essere ricordata dopo il ricaricamento: ${err.message}`, true);
+      libStatus(`再読み込み後はこのフォルダーを記憶できません: ${err.message}`, true);
     }
     await scanRoot(true);
   } catch (err) {
-    if (err.name !== 'AbortError') libStatus(`Impossibile leggere la cartella: ${err.message}`, true);
+    if (err.name !== 'AbortError') libStatus(`フォルダーを読めません: ${err.message}`, true);
   }
 }
 
@@ -786,8 +792,8 @@ async function launchGame(game) {
   } catch (err) {
     const missing = err.name === 'NotFoundError' || err.name === 'NotReadableError';
     libStatus(missing
-      ? `«${game.path}» non è più leggibile (spostato, rinominato o modificato): premi «${$('lib-refresh').textContent}».`
-      : `Impossibile aprire «${game.path}»: ${err.message}`, true);
+      ? `「${game.path}」を読めなくなりました（移動・名前の変更・更新のいずれか）。「${$('lib-refresh').textContent}」を押してください。`
+      : `「${game.path}」を開けません: ${err.message}`, true);
   }
 }
 
@@ -797,13 +803,13 @@ $('lib-dir').onchange = (e) => {
   pendingGamePath = null;
   if (!e.target.files.length) return;
   const previous = library?.games.find((g) => g.path === pending);
-  $('lib-refresh').textContent = 'Aggiorna';
+  $('lib-refresh').textContent = '更新';
   showLibrary(gamesFromFileList(e.target.files), true);
   if (pending) launchFromLibrary(pending, previous?.size);
 };
 $('lib-dir').addEventListener('cancel', () => { pendingGamePath = null; });
 $('lib-refresh').onclick = () => {
-  if (rootHandle) scanRoot(true).catch((err) => libStatus(`Impossibile leggere la cartella: ${err.message}`, true));
+  if (rootHandle) scanRoot(true).catch((err) => libStatus(`フォルダーを読めません: ${err.message}`, true));
   else pickFolder();
 };
 $('lib-forget').onclick = async () => {
@@ -815,16 +821,16 @@ $('lib-forget').onclick = async () => {
   rootHandle = null;
   library = null;
   $('lib-dir').value = '';
-  $('lib-refresh').textContent = 'Aggiorna';
+  $('lib-refresh').textContent = '更新';
   $('lib-filter').hidden = true;
-  libStatus('Cartella dimenticata. I salvataggi nel browser non sono stati toccati.');
+  libStatus('フォルダーの登録を解除しました。ブラウザー内のセーブはそのままです。');
   renderLibrary();
 };
 $('lib-filter').oninput = renderLibrary;
 
 (async function restoreLibrary() {
   if (!hasDirectoryPicker) {
-    $('lib-refresh').textContent = 'Riseleziona cartella';
+    $('lib-refresh').textContent = 'フォルダーを選び直す';
     const saved = readSavedMetadata();
     if (saved) showLibrary(saved, false);
     return;
@@ -833,7 +839,7 @@ $('lib-filter').oninput = renderLibrary;
     rootHandle = (await loadRootHandle()) || null;
     await scanRoot(false);
   } catch (err) {
-    libStatus(`Impossibile ripristinare la cartella: ${err.message}`, true);
+    libStatus(`フォルダーを復元できません: ${err.message}`, true);
   }
 })();
 
@@ -845,7 +851,7 @@ async function startDemo(name) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     boot(new File([await res.blob()], name));
   } catch (err) {
-    notice(`Impossibile aprire la demo ${name}: ${err.message}. Usa «Apri ROM».`, 'bad');
+    notice(`デモ ${name} を開けません: ${err.message}。「ファイルから開く」を使ってください。`, 'bad');
   }
 }
 $('demo').onclick = () => startDemo($('demo').dataset.file);
@@ -879,28 +885,48 @@ addEventListener('drop', (e) => {
 $('throttle').onclick = () => {
   const next = readI('throttle') ? 0 : 1;
   writeI('throttle', next);
-  $('throttle').textContent = next ? 'Velocità: 60 fps' : 'Velocità: massima';
+  $('throttle').textContent = next ? '速度: 60fps（標準）' : '速度: 最大';
 };
 $('audio').onclick = () => {
   audioOn = !audioOn;
   audio.setEnabled(audioOn);
   if (audioOn) ensureAudio('音声ボタン');
-  $('audio').textContent = audioOn ? 'Audio: on' : 'Audio: off';
+  $('audio').textContent = audioOn ? '音声: オン' : '音声: オフ';
 };
 $('save').onclick = () => worker && worker.postMessage({ type: 'sync' });
+// Menu sheet: a main list and one sub panel at a time (通常セーブ, ステートセーブ, 画面と操作, 音声, 詳細情報).
+const PANEL_TITLES = { saves: '通常セーブ', states: 'ステートセーブ', controls: '画面と操作', sound: '音声', details: '詳細情報' };
+function showPanel(name) {
+  const main = gameMenu.querySelector('[data-panel="main"]');
+  const sub = gameMenu.querySelector('[data-panel="sub"]');
+  main.hidden = !!name;
+  sub.hidden = !name;
+  for (const section of sub.querySelectorAll('[data-section]')) section.hidden = section.dataset.section !== name;
+  if (name) {
+    sub.querySelector('.panel-title').textContent = PANEL_TITLES[name];
+    if (name === 'details') renderAudioStats();
+  }
+  gameMenu.scrollTop = 0;
+}
+for (const row of gameMenu.querySelectorAll('[data-open-panel]')) row.onclick = () => showPanel(row.dataset.openPanel);
+gameMenu.querySelector('[data-close-panel]').onclick = () => showPanel(null);
 $('open-menu').onclick = () => {
   resetInput();
+  showPanel(null);
   gameMenu.showModal();
   refreshFeatureControls();
 };
 $('close-menu').onclick = () => gameMenu.close();
+// Tapping the dimmed game around the sheet also returns to the game.
+gameMenu.addEventListener('click', (e) => { if (e.target === gameMenu) gameMenu.close(); });
 gameMenu.addEventListener('close', () => {
   resetInput();
   refreshFeatureControls();
   canvas.focus({ preventScroll: true });
 });
+$('leave-game').onclick = () => $('back-library').click();
 $('back-library').onclick = async () => {
-  if (!confirm('Tornare alla selezione giochi? I progressi non salvati nel gioco o in uno stato andranno persi.')) return;
+  if (!confirm('ライブラリに戻りますか？ ゲーム内でセーブしていない進行と、保存していないステートは失われます。')) return;
   resetInput();
   if (storageAvailable) {
     const result = await performFeature('sync-saves');
@@ -915,16 +941,16 @@ $('back-library').onclick = async () => {
 $('state-slot').onchange = refreshFeatureControls;
 $('state-save').onclick = () => {
   const slot = slots.find((item) => item.slot === Number($('state-slot').value));
-  if (slot?.exists && !confirm(`Sovrascrivere lo stato nello slot ${slot.slot}?`)) return;
-  performFeature('save-state', { slot: Number($('state-slot').value) }, 'Stato salvato nel browser.');
+  if (slot?.exists && !confirm(`スロット${slot.slot}のステートを上書きしますか？`)) return;
+  performFeature('save-state', { slot: Number($('state-slot').value) }, 'ステートをブラウザー内に保存しました。');
 };
 $('state-load').onclick = () => {
-  performFeature('load-state', { slot: Number($('state-slot').value) }, 'Stato caricato.');
+  performFeature('load-state', { slot: Number($('state-slot').value) }, 'ステートを読み込みました。');
 };
 $('state-delete').onclick = () => {
   const slot = Number($('state-slot').value);
-  if (confirm(`Eliminare lo stato nello slot ${slot}?`)) {
-    performFeature('delete-state', { slot }, 'Stato eliminato.');
+  if (confirm(`スロット${slot}のステートを削除しますか？`)) {
+    performFeature('delete-state', { slot }, 'ステートを削除しました。');
   }
 };
 $('export-saves').onclick = async () => {
@@ -936,18 +962,18 @@ $('export-saves').onclick = async () => {
   link.download = `gaemboy3ds-backup-${new Date().toISOString().slice(0, 10)}.zip`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  featureMessage(`Backup esportato: ${result.files} file.`);
+  featureMessage(`通常セーブZIPを書き出しました（${result.files}ファイル）。`);
 };
 $('cheat-add').onclick = async () => {
   const name = $('cheat-name').value.trim();
   const code = $('cheat-code').value.trim();
   if (!name || !code) {
-    featureMessage('Inserisci il nome e il codice Gateway.', true);
+    featureMessage('名前とGatewayコードを入力してください。', true);
     return;
   }
   const result = await performFeature('add-cheat', {
     name, code, enabled: $('cheat-enabled').checked,
-  }, 'Cheat aggiunto.');
+  }, 'チートを追加しました。');
   if (result) {
     $('cheat-name').value = '';
     $('cheat-code').value = '';
@@ -974,26 +1000,26 @@ function stopMicrophone() {
     microphoneContext.close().catch((err) => log(`[microfono] chiusura: ${err}`));
   }
   microphoneStream = microphoneContext = microphoneNode = microphoneBuffer = null;
-  $('mic-toggle').textContent = 'Attiva microfono';
-  $('mic-status').textContent = 'Disattivato';
+  $('mic-toggle').textContent = 'マイクを有効にする';
+  $('mic-status').textContent = 'オフ';
 }
 
 async function startMicrophone() {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode || !window.SharedArrayBuffer) {
-    throw new Error('Il browser non supporta la cattura audio richiesta.');
+    throw new Error('このブラウザーはマイクの取り込みに対応していません。');
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: {
     channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
   }, video: false });
   if (!pageActive) {
     stream.getTracks().forEach((track) => track.stop());
-    throw new Error('Pagina chiusa.');
+    throw new Error('ページが閉じられました。');
   }
   microphoneStream = stream;
   try {
     microphoneContext = new AudioContext({ latencyHint: 'interactive' });
     await microphoneContext.audioWorklet.addModule('./gaemboy3ds-microphone.js?v=26');
-    if (!pageActive) throw new Error('Pagina chiusa.');
+    if (!pageActive) throw new Error('ページが閉じられました。');
     microphoneBuffer = new SharedArrayBuffer(12 + 65536 * 2);
     microphoneNode = new AudioWorkletNode(microphoneContext, 'gaemboy3ds-microphone', {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
@@ -1005,19 +1031,19 @@ async function startMicrophone() {
     source.connect(microphoneNode).connect(silent).connect(microphoneContext.destination);
     worker.postMessage({ type: 'microphone-buffer', buffer: microphoneBuffer });
     await microphoneContext.resume();
-    if (!pageActive || microphoneContext.state !== 'running') throw new Error('Acquisizione audio non avviata.');
+    if (!pageActive || microphoneContext.state !== 'running') throw new Error('マイクの取り込みを開始できませんでした。');
     stream.getAudioTracks()[0].addEventListener('ended', () => {
       stopMicrophone();
-      featureMessage('Microfono scollegato.', true);
+      featureMessage('マイクが切断されました。', true);
       refreshFeatureControls();
     }, { once: true });
     microphoneNode.addEventListener('processorerror', () => {
       stopMicrophone();
-      featureMessage('Elaborazione del microfono interrotta.', true);
+      featureMessage('マイクの処理が止まりました。', true);
       refreshFeatureControls();
     }, { once: true });
-    $('mic-toggle').textContent = 'Disattiva microfono';
-    $('mic-status').textContent = 'Attivo';
+    $('mic-toggle').textContent = 'マイクを無効にする';
+    $('mic-status').textContent = 'オン';
   } catch (err) {
     stopMicrophone();
     throw err;
@@ -1030,13 +1056,13 @@ function stopCamera() {
   if (cameraStream) cameraStream.getTracks().forEach((track) => track.stop());
   if (cameraVideo) cameraVideo.srcObject = null;
   cameraStream = cameraVideo = cameraTimer = null;
-  $('camera-toggle').textContent = 'Attiva fotocamera';
-  $('camera-status').textContent = 'Disattivata';
+  $('camera-toggle').textContent = 'カメラを有効にする';
+  $('camera-status').textContent = 'オフ';
 }
 
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia || !cameraBuffer) {
-    throw new Error('Il browser non supporta la cattura video richiesta.');
+    throw new Error('このブラウザーはカメラの取り込みに対応していません。');
   }
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: { ideal: $('camera-facing').value }, width: { ideal: 320 }, height: { ideal: 240 } },
@@ -1044,7 +1070,7 @@ async function startCamera() {
   });
   if (!pageActive) {
     stream.getTracks().forEach((track) => track.stop());
-    throw new Error('Pagina chiusa.');
+    throw new Error('ページが閉じられました。');
   }
   cameraStream = stream;
   try {
@@ -1053,12 +1079,12 @@ async function startCamera() {
     cameraVideo.playsInline = true;
     cameraVideo.srcObject = stream;
     await cameraVideo.play();
-    if (!pageActive) throw new Error('Pagina chiusa.');
+    if (!pageActive) throw new Error('ページが閉じられました。');
     const frameCanvas = document.createElement('canvas');
     frameCanvas.width = 320;
     frameCanvas.height = 240;
     const context = frameCanvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('Impossibile preparare i frame della fotocamera.');
+    if (!context) throw new Error('カメラの映像を準備できません。');
     cameraTimer = setInterval(() => {
       try {
         if (!cameraVideo?.videoWidth) return;
@@ -1074,17 +1100,17 @@ async function startCamera() {
         }
       } catch (err) {
         stopCamera();
-        featureMessage(`Fotocamera interrotta: ${err.message || err}`, true);
+        featureMessage(`カメラが止まりました: ${err.message || err}`, true);
         refreshFeatureControls();
       }
     }, 1000 / 30);
     stream.getVideoTracks()[0].addEventListener('ended', () => {
       stopCamera();
-      featureMessage('Fotocamera scollegata.', true);
+      featureMessage('カメラが切断されました。', true);
       refreshFeatureControls();
     }, { once: true });
-    $('camera-toggle').textContent = 'Disattiva fotocamera';
-    $('camera-status').textContent = 'Attiva';
+    $('camera-toggle').textContent = 'カメラを無効にする';
+    $('camera-status').textContent = 'オン';
   } catch (err) {
     stopCamera();
     throw err;
@@ -1103,7 +1129,7 @@ async function toggleMedia(kind) {
       else await startCamera();
     }
   } catch (err) {
-    featureMessage(`Impossibile attivare ${kind}: ${err.message || err}`, true);
+    featureMessage(`${kind === 'microfono' ? 'マイク' : 'カメラ'}を有効にできません: ${err.message || err}`, true);
   } finally {
     mediaBusy = false;
     refreshFeatureControls();
@@ -1206,10 +1232,28 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pageshow', (e) => { if (e.persisted) audio.visible('pageshow'); });
 
 const params = new URLSearchParams(location.search);
-if (params.has('mute')) { audioOn = false; audio.setEnabled(false); $('audio').textContent = 'Audio: off'; }
+if (params.has('mute')) { audioOn = false; audio.setEnabled(false); $('audio').textContent = '音声: オフ'; }
 if (params.get('demo') !== null) (params.get('demo') === '3d' ? $('demo3d') : $('demo')).click();
 
 $('import-backup').onclick = () => $('backup-file').click();
+
+// Home "…" sheet: secondary actions (open a file or folder, restore saves, library maintenance, updates).
+const homeMenu = $('home-menu');
+$('home-more').onclick = () => homeMenu.showModal();
+$('close-home-menu').onclick = () => homeMenu.close();
+homeMenu.addEventListener('click', (e) => {
+  if (e.target === homeMenu || e.target.closest?.('[data-close-sheet]')) homeMenu.close();
+});
+
+// Safari's visible height changes with its toolbars and the keyboard: --vvh follows it.
+function trackViewport() {
+  const h = window.visualViewport?.height || window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', `${Math.round(h)}px`);
+}
+trackViewport();
+window.visualViewport?.addEventListener('resize', trackViewport);
+addEventListener('resize', trackViewport);
+addEventListener('orientationchange', () => setTimeout(trackViewport, 300));
 $('backup-file').onchange = async event => {
   try {
     const file = event.target.files[0]; if (!file) return;

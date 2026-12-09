@@ -68,3 +68,19 @@ export function bindTouchControls(root) {
     },
   };
 }
+
+// Several touch roots (the pad under the screens, L/ZL/R/ZR beside the bottom screen) read as one.
+export function mergeTouchControls(...controls) {
+  return {
+    read() {
+      const out = { buttons: 0, axes: [0, 0, 0, 0] };
+      for (const control of controls) {
+        const { buttons, axes } = control.read();
+        out.buttons |= buttons;
+        axes.forEach((value, index) => { if (value) out.axes[index] = value; });
+      }
+      return out;
+    },
+    reset() { for (const control of controls) control.reset(); },
+  };
+}

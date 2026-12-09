@@ -70,3 +70,22 @@ test('reset clears held controls and disabled controls cannot start new input', 
   fire('pointerdown', start, 4);
   assert.equal(controls.read().buttons, 1 << 3);
 });
+
+test('the pad and the shoulder buttons are read and released together', async () => {
+  const { mergeTouchControls } = await import('../web/gaemboy3ds-touch.js');
+  const pad = harness(), shoulders = harness();
+  const merged = mergeTouchControls(pad.controls, shoulders.controls);
+  const a = pad.element({ button: '8' }), stick = pad.element({ stick: 'left' });
+  const l = shoulders.element({ button: '10' }), zr = shoulders.element({ button: '13' });
+  pad.fire('pointerdown', a, 1);
+  pad.fire('pointerdown', stick, 2, 100, 50);
+  shoulders.fire('pointerdown', l, 3);
+  shoulders.fire('pointerdown', zr, 4);
+  const state = merged.read();
+  assert.equal(state.buttons, (1 << 8) | (1 << 10) | (1 << 13));
+  assert.equal(state.axes[0], 1);
+  shoulders.fire('pointercancel', l, 3);
+  assert.equal(merged.read().buttons, (1 << 8) | (1 << 13));
+  merged.reset();
+  assert.deepEqual(merged.read(), { buttons: 0, axes: [0, 0, 0, 0] });
+});

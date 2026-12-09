@@ -6,12 +6,24 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#111418">
+<meta name="theme-color" content="#111216">
 <meta name="format-detection" content="telephone=no">
 <title>GAEMBOY 3DS</title>
 <link rel="stylesheet" href="./gaemboy3ds-ui.css?v=26">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3.8h11.2L20.2 7.8V18.2a2 2 0 0 1-2 2H5.8a2 2 0 0 1-2-2V5.8a2 2 0 0 1 1.2-2zM8 3.8v5h7.5v-5M7.5 20.2v-6.4h9v6.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.5 21 8l-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 3.6l.9 4.6a2.6 2.6 0 0 1-4.5 2.2L15.5 15h-7l-1.8 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-4.6A4.5 4.5 0 0 1 7.5 7zM7.5 9.8v3.4M5.8 11.5h3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="15.6" cy="10.6" r=".9" fill="currentColor"/><circle cx="17.6" cy="12.4" r=".9" fill="currentColor"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.7" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 10.8v5.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.9" r="1.1" fill="currentColor"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5.5 6.5 6.5L9 18.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5.5 8.5 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></symbol>
+</svg>
 <main>
 <div id="update-banner" role="alert" hidden>
   <span id="update-text"></span>
@@ -19,72 +31,84 @@
   <button id="update-later" type="button" class="alt">閉じる</button>
 </div>
 <section id="selection-view" aria-labelledby="selection-title">
-<h1 id="selection-title">GAEMBOY 3DS</h1>
-<p class="sub">ゲームは端末内で読み込みます。アップロードしません。</p>
-<p id="offline-status" role="status">オフライン用データを準備しています…</p><div class="selection-actions">
-  <button id="pick" type="button">ゲームを開く…</button><input id="file" type="file">
-  <button id="lib-pick" type="button" class="alt">ゲームフォルダーを選択…</button><input id="lib-dir" type="file" webkitdirectory multiple>
-</div>
-<button id="import-backup" type="button" class="alt">通常セーブZIPを復元（32MBまで）…</button><input id="backup-file" type="file" accept=".zip">
-<section id="cloud-library" aria-labelledby="cloud-title" hidden>
-  <h2 id="cloud-title">マイライブラリ（非公開）</h2>
-  <form id="cloud-login" hidden>
-    <label for="cloud-pass">合言葉</label>
-    <input id="cloud-pass" name="password" type="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required>
-    <input type="text" name="username" value="gaemboy3ds-library" autocomplete="username" hidden>
-    <button type="submit">ログイン</button>
-  </form>
-  <div id="cloud-status" role="status" aria-live="polite"></div>
-  <ul id="cloud-list"></ul>
-  <button id="cloud-logout" type="button" class="alt" hidden>ログアウト</button>
-</section>
-<section id="library" aria-label="ゲームライブラリ" hidden>
-  <h2>ライブラリ</h2>
-  <div id="library-actions">
-    <button id="lib-refresh" type="button" class="alt" disabled>更新</button>
-    <button id="lib-forget" type="button" class="alt" disabled>フォルダー登録を解除</button>
-    <input id="lib-filter" type="search" placeholder="検索" aria-label="Cerca nella libreria" hidden>
-    <div id="lib-status" role="status" aria-live="polite"></div>
-    <ul id="lib-list"></ul>
+  <header class="home-header">
+    <h1 id="selection-title">ライブラリ</h1>
+    <button id="home-more" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="home-menu" aria-label="その他の操作"><svg><use href="#i-more"/></svg></button>
+  </header>
+  <section id="cloud-library" aria-labelledby="cloud-title" hidden>
+    <form id="cloud-login" class="login-card" hidden>
+      <label for="cloud-pass">非公開ライブラリの合言葉</label>
+      <div class="login-row">
+        <input id="cloud-pass" name="password" type="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required>
+        <input type="text" name="username" value="gaemboy3ds-library" autocomplete="username" hidden>
+        <button type="submit">ログイン</button>
+      </div>
+    </form>
+    <div id="cloud-recent-wrap" hidden>
+      <h2 class="section-label">最近プレイ</h2>
+      <div id="cloud-recent"></div>
+    </div>
+    <h2 id="cloud-title" class="section-label">ゲーム一覧</h2>
+    <ul id="cloud-list" class="game-grid"></ul>
+    <div id="cloud-status" role="status" aria-live="polite"></div>
+  </section>
+  <section id="library" aria-labelledby="library-title" hidden>
+    <h2 id="library-title" class="section-label">フォルダーのゲーム</h2>
+    <div id="library-actions">
+      <div class="row-actions">
+        <button id="lib-refresh" type="button" class="alt" disabled>更新</button>
+        <button id="lib-forget" type="button" class="alt" disabled>フォルダー登録を解除</button>
+      </div>
+      <input id="lib-filter" type="search" placeholder="検索" aria-label="ライブラリを検索" hidden>
+      <div id="lib-status" role="status" aria-live="polite"></div>
+      <ul id="lib-list"></ul>
+    </div>
+  </section>
+  <div class="demo-picker">
+    <h2 class="section-label">デモ</h2>
+    <button id="demo3d" type="button" class="alt" data-file="craftus_reloaded.3dsx">Craftus Reloaded（3D）</button>
+    <button id="demo" type="button" class="alt" data-file="SuperHaxagon.3dsx">Super Haxagon（2D）</button>
   </div>
 </section>
-<div class="demo-picker">
-  <h2>Demo</h2>
-  <button id="demo3d" type="button" class="alt" data-file="craftus_reloaded.3dsx">Craftus Reloaded (3D)</button>
-  <button id="demo" type="button" class="alt" data-file="SuperHaxagon.3dsx">Super Haxagon (2D)</button>
-</div>
-</section>
-<section id="game-view" aria-label="Gioco" hidden>
+<section id="game-view" aria-label="ゲーム" hidden>
   <header class="game-header">
-    <h1 id="game-title">Gioco</h1>
-    <button id="open-menu" type="button" class="alt" aria-haspopup="dialog" aria-controls="game-menu">メニュー</button>
+    <button id="leave-game" type="button" class="bar-button" aria-label="ゲームを変更"><svg><use href="#i-back"/></svg></button>
+    <h1 id="game-title">ゲーム</h1>
+    <button id="open-menu" type="button" class="bar-button" aria-haspopup="dialog" aria-controls="game-menu" aria-label="メニュー"><svg><use href="#i-more"/></svg></button>
   </header>
   <div class="stage">
-    <canvas id="screen" width="400" height="480" tabindex="-1" aria-label="Schermo superiore e inferiore del Nintendo 3DS"></canvas>
+    <div class="screen-frame">
+      <canvas id="screen" width="400" height="480" tabindex="-1" aria-label="ニンテンドー3DSの上画面と下画面"></canvas>
+      <fieldset id="shoulder-controls" disabled aria-label="L・R・ZL・ZRボタン">
+        <legend class="sr-only">L・R・ZL・ZRボタン</legend>
+        <div class="shoulder-col left">
+          <button type="button" class="upper" data-button="10"><span>L</span></button>
+          <button type="button" class="lower" data-button="12"><span>ZL</span></button>
+        </div>
+        <div class="shoulder-col right">
+          <button type="button" class="upper" data-button="11"><span>R</span></button>
+          <button type="button" class="lower" data-button="13"><span>ZR</span></button>
+        </div>
+      </fieldset>
+    </div>
     <p id="game-status" role="status">読込中…</p>
   </div>
-  <fieldset id="touch-controls" disabled aria-label="Comandi touch">
-    <legend class="sr-only">Comandi touch</legend>
-    <div class="shoulders">
-      <button type="button" data-button="10">L</button>
-      <button type="button" data-button="12">ZL</button>
-      <button type="button" data-button="13">ZR</button>
-      <button type="button" data-button="11">R</button>
-    </div>
+  <fieldset id="touch-controls" disabled aria-label="タッチ操作">
+    <legend class="sr-only">タッチ操作</legend>
     <div class="control-deck">
-      <div class="stick" data-stick="left" role="group" aria-label="Circle Pad: trascina per muoverti"><span class="stick-knob"></span></div>
+      <div class="stick" data-stick="left" role="group" aria-label="スライドパッド：ドラッグして操作"><span class="stick-knob"></span></div>
+      <div class="stick cstick" data-stick="right" role="group" aria-label="Cスティック：ドラッグして操作"><span class="stick-knob"></span></div>
+      <div class="button-cross dpad" role="group" aria-label="十字キー">
+        <button type="button" class="north" data-button="4" aria-label="上">↑</button>
+        <button type="button" class="west" data-button="6" aria-label="左">←</button>
+        <button type="button" class="east" data-button="7" aria-label="右">→</button>
+        <button type="button" class="south" data-button="5" aria-label="下">↓</button>
+      </div>
       <div class="system-buttons">
-        <button type="button" data-button="2">Select</button>
-        <button type="button" data-button="3">Start</button>
+        <button type="button" data-button="2">選択</button>
+        <button type="button" data-button="3">スタート</button>
       </div>
-      <div class="stick cstick" data-stick="right" role="group" aria-label="C-Stick: trascina per muovere la visuale"><span class="stick-knob"></span></div>
-      <div class="button-cross dpad" role="group" aria-label="Croce direzionale">
-        <button type="button" class="north" data-button="4" aria-label="Su">↑</button>
-        <button type="button" class="west" data-button="6" aria-label="Sinistra">←</button>
-        <button type="button" class="east" data-button="7" aria-label="Destra">→</button>
-        <button type="button" class="south" data-button="5" aria-label="Giù">↓</button>
-      </div>
-      <div class="button-cross face-buttons" role="group" aria-label="Pulsanti azione">
+      <div class="button-cross face-buttons" role="group" aria-label="A・B・X・Yボタン">
         <button type="button" class="north" data-button="9">X</button>
         <button type="button" class="west" data-button="1">Y</button>
         <button type="button" class="east" data-button="8">A</button>
@@ -95,105 +119,167 @@
 </section>
 <div id="notice" role="status" hidden></div>
 </main>
-<dialog id="game-menu" aria-labelledby="menu-title">
-  <header class="game-header">
-    <h2 id="menu-title">メニュー</h2>
-    <button id="close-menu" type="button" class="alt" autofocus>閉じる</button>
-  </header>
-  <div id="rom-info"></div>
-  <div class="menu-actions">
-    <button id="audio" type="button" class="alt">Audio: on</button>
-    <button id="throttle" type="button" class="alt" disabled>Velocità: 60 fps</button>
-    <button id="save" type="button" class="alt" disabled>セーブを保存</button>
-    <button id="back-library" type="button">ゲームを変更</button>
-    <button type="button" class="alt update-check">更新を確認</button>
+
+<dialog id="home-menu" class="sheet" aria-labelledby="home-menu-title">
+  <div class="sheet-grabber" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <h2 id="home-menu-title">その他</h2>
+    <button id="close-home-menu" type="button" class="alt" autofocus>閉じる</button>
   </div>
-  <p class="sub version-info"></p>
-  <div id="menu-status" role="status"></div>
-  <section class="features" aria-label="Funzioni emulatore">
-  <div id="feature-status" role="status" aria-live="polite"></div>
-  <details>
-    <summary>ステートとバックアップ</summary>
-    <fieldset id="storage-actions" disabled>
-      <label for="state-slot">Slot</label>
-      <select id="state-slot">
-        <option value="1">Slot 1 — vuoto</option>
-        <option value="2">Slot 2 — vuoto</option>
-        <option value="3">Slot 3 — vuoto</option>
-      </select>
-      <div class="menu-actions">
-        <button id="state-save" type="button">ステート保存</button>
-        <button id="state-load" type="button" class="alt" disabled>ステート読込</button>
-        <button id="state-delete" type="button" class="alt" disabled>ステート削除</button>
-        <button id="export-saves" type="button" class="alt">通常セーブZIPを書き出す（ステート除外）</button>
-      </div>
-    </fieldset>
-  </details>
-  <details>
-    <summary>Cheat</summary>
-    <fieldset id="cheat-actions" disabled>
-      <label for="cheat-name">Nome</label>
-      <input id="cheat-name" maxlength="128" placeholder="Nome del cheat">
-      <label for="cheat-code">Codice Gateway (una riga per istruzione)</label>
-      <textarea id="cheat-code" rows="4" maxlength="65536" placeholder="XXXXXXXX XXXXXXXX"></textarea>
-      <label><input id="cheat-enabled" type="checkbox"> Attiva subito</label>
-      <button id="cheat-add" type="button">Aggiungi cheat</button>
-      <div id="cheat-list"></div>
-    </fieldset>
-  </details>
-  <details>
-    <summary>Microfono e fotocamera</summary>
-    <fieldset id="media-actions" disabled>
-      <button id="mic-toggle" type="button" class="alt">Attiva microfono</button>
-      <span id="mic-status">Disattivato</span><br>
-      <label for="camera-facing">Fotocamera</label>
-      <select id="camera-facing">
-        <option value="user">Frontale / webcam</option>
-        <option value="environment">Posteriore, se disponibile</option>
-      </select>
-      <button id="camera-toggle" type="button" class="alt">Attiva fotocamera</button>
-      <span id="camera-status">Disattivata</span>
-    </fieldset>
-  </details>
-  <details>
-    <summary>詳細情報</summary>
-    <button id="dl-log" type="button" class="alt">ログを書き出す</button>
-    <table>
-      <tr><td>Stato</td><td id="s-status">—</td></tr>
-      <tr><td>Renderer</td><td id="s-renderer">—</td></tr>
-      <tr><td>Caricamento</td><td id="s-load">—</td></tr>
-      <tr><td>Frame emulati</td><td id="s-frames">—</td></tr>
-      <tr><td>FPS emulazione</td><td id="s-fps">—</td></tr>
-      <tr><td>Velocità (vs 3DS 59,83 fps)</td><td id="s-speed">—</td></tr>
-      <tr><td>Tempo per frame (media)</td><td id="s-ms">—</td></tr>
-      <tr><td>Dettaglio (ultimo secondo)</td><td id="s-perf">—</td></tr>
-      <tr><td>Audio</td><td id="s-audio">—</td></tr>
-      <tr><td>音声 AudioContext</td><td id="s-audio-ctx">—</td></tr>
-      <tr><td>音声 状態の履歴</td><td id="s-audio-history">—</td></tr>
-      <tr><td>音声 resume</td><td id="s-audio-resume">—</td></tr>
-      <tr><td>音声 audioSession</td><td id="s-audio-session">—</td></tr>
-      <tr><td>音声 Worklet</td><td id="s-audio-worklet">—</td></tr>
-      <tr><td>Input</td><td id="s-input">—</td></tr>
-      <tr><td>Salvataggi (IndexedDB)</td><td id="s-saves">—</td></tr>
-      <tr><td>Thread / memoria</td><td id="s-mem">—</td></tr>
-      <tr><td>Log del core</td><td id="s-log">—</td></tr>
-    </table>
-    <div class="keys">
-      <b>Tastiera</b>: <kbd>←↑→↓</kbd> D-pad · <kbd>X</kbd> A · <kbd>Z</kbd> B · <kbd>S</kbd> X · <kbd>A</kbd> Y ·
-      <kbd>Q</kbd>/<kbd>W</kbd> L/R · <kbd>E</kbd>/<kbd>R</kbd> ZL/ZR · <kbd>Invio</kbd> Start · <kbd>⌫</kbd> Select ·
-      <kbd>I J K L</kbd> Circle Pad · <kbd>T F G H</kbd> C-Stick
-    </div>
-    <div id="log"></div>
-  </details>
-  </section>
-  <p class="sub"><a href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">Codice sorgente, GPL v3+</a></p>
+  <h3 class="group-label">ゲームとセーブ</h3>
+  <div class="menu-group">
+    <button id="pick" type="button" class="menu-row" data-close-sheet>ファイルから開く…</button><input id="file" type="file">
+    <button id="lib-pick" type="button" class="menu-row" data-close-sheet>ゲームフォルダーを選択…</button><input id="lib-dir" type="file" webkitdirectory multiple>
+    <button id="import-backup" type="button" class="menu-row" data-close-sheet>通常セーブZIPを復元（32MBまで）…</button><input id="backup-file" type="file" accept=".zip">
+  </div>
+  <h3 class="group-label">非公開ライブラリ</h3>
+  <ul id="cloud-manage" class="menu-group manage-list"></ul>
+  <div class="menu-group">
+    <button id="cloud-logout" type="button" class="menu-row danger" hidden>ログアウト</button>
+  </div>
+  <h3 class="group-label">アプリ</h3>
+  <div class="menu-group">
+    <button type="button" class="menu-row update-check">更新を確認</button>
+  </div>
+  <p id="offline-status" class="sheet-note" role="status">オフライン用データを準備しています…</p>
+  <footer id="selection-footer">
+    <span class="version-info"></span><br>
+    <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU GPL v3 以降</a>で配布する自由ソフトウェアです ·
+    <a id="source-link" href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">ソースコード</a> ·
+    <a href="https://github.com/azahar-emu/azahar">Azahar</a> を基にしています。任天堂とは関係ありません。ゲーム、BIOS、鍵は含みません。
+  </footer>
 </dialog>
-<footer id="selection-footer">
-  Software libero sotto <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU GPL v3 o successiva</a> ·
-  <a id="source-link" href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">Codice sorgente</a> ·
-  basato su <a href="https://github.com/azahar-emu/azahar">Azahar</a>. Non affiliato a Nintendo; nessun gioco, BIOS o chiave incluso.
-  <br><span class="version-info"></span> · <button type="button" class="alt update-check">更新を確認</button>
-</footer>
+
+<dialog id="game-menu" class="sheet" aria-label="メニュー">
+  <div class="sheet-grabber" aria-hidden="true"></div>
+  <div class="menu-panel" data-panel="main">
+    <button id="close-menu" type="button" class="return-button" autofocus><svg><use href="#i-play"/></svg><span>ゲームに戻る</span></button>
+    <div id="menu-status" role="status"></div>
+    <div class="menu-group">
+      <button type="button" class="menu-row" data-open-panel="saves"><svg><use href="#i-save"/></svg><span>通常セーブ</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+      <button type="button" class="menu-row" data-open-panel="states"><svg><use href="#i-layers"/></svg><span>ステートセーブ</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+    </div>
+    <div class="menu-group">
+      <button type="button" class="menu-row" data-open-panel="controls"><svg><use href="#i-pad"/></svg><span>画面と操作</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+      <button type="button" class="menu-row" data-open-panel="sound"><svg><use href="#i-sound"/></svg><span>音声</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+      <button id="back-library" type="button" class="menu-row"><svg><use href="#i-swap"/></svg><span>ゲームを変更</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+    </div>
+    <div class="menu-group">
+      <button type="button" class="menu-row" data-open-panel="details"><svg><use href="#i-info"/></svg><span>詳細情報</span><svg class="chev"><use href="#i-chevron"/></svg></button>
+    </div>
+  </div>
+
+  <div class="menu-panel" data-panel="sub" hidden>
+    <div class="panel-head">
+      <button type="button" class="panel-back" data-close-panel><svg><use href="#i-back"/></svg><span>戻る</span></button>
+      <h2 class="panel-title"></h2>
+    </div>
+    <div id="feature-status" role="status" aria-live="polite"></div>
+
+    <section data-section="saves" hidden>
+      <p class="panel-note">ゲーム内でセーブした内容（通常セーブ）は、このブラウザー内に自動で保存されます。</p>
+      <div class="menu-group">
+        <button id="save" type="button" class="menu-row plain" disabled>いま保存する</button>
+      </div>
+      <fieldset id="save-actions" disabled>
+        <div class="menu-group">
+          <button id="export-saves" type="button" class="menu-row plain">通常セーブZIPを書き出す（ステートは含まない）</button>
+        </div>
+      </fieldset>
+      <p class="panel-note">ZIPからの復元は、ゲームを起動する前にライブラリ画面の「…」から行います。</p>
+    </section>
+
+    <section data-section="states" hidden>
+      <fieldset id="storage-actions" disabled>
+        <label for="state-slot">スロット</label>
+        <select id="state-slot">
+          <option value="1">スロット1 — 空き</option>
+          <option value="2">スロット2 — 空き</option>
+          <option value="3">スロット3 — 空き</option>
+        </select>
+        <div class="menu-group">
+          <button id="state-save" type="button" class="menu-row plain">ステートを保存</button>
+          <button id="state-load" type="button" class="menu-row plain" disabled>ステートを読み込む</button>
+          <button id="state-delete" type="button" class="menu-row plain danger" disabled>ステートを削除</button>
+        </div>
+      </fieldset>
+    </section>
+
+    <section data-section="controls" hidden>
+      <div class="menu-group">
+        <button id="throttle" type="button" class="menu-row plain" disabled>速度: 60fps（標準）</button>
+      </div>
+      <fieldset id="media-actions" disabled>
+        <h3 class="group-label">マイクとカメラ</h3>
+        <div class="menu-group pad">
+          <div class="media-line"><button id="mic-toggle" type="button" class="alt">マイクを有効にする</button><span id="mic-status">オフ</span></div>
+          <label for="camera-facing">カメラ</label>
+          <select id="camera-facing">
+            <option value="user">前面／Webカメラ</option>
+            <option value="environment">背面（使える場合）</option>
+          </select>
+          <div class="media-line"><button id="camera-toggle" type="button" class="alt">カメラを有効にする</button><span id="camera-status">オフ</span></div>
+        </div>
+      </fieldset>
+      <h3 class="group-label">キーボード</h3>
+      <div class="keys">
+        <kbd>←↑→↓</kbd> 十字キー · <kbd>X</kbd> A · <kbd>Z</kbd> B · <kbd>S</kbd> X · <kbd>A</kbd> Y ·
+        <kbd>Q</kbd>/<kbd>W</kbd> L/R · <kbd>E</kbd>/<kbd>R</kbd> ZL/ZR · <kbd>Enter</kbd> スタート · <kbd>⌫</kbd> 選択 ·
+        <kbd>I J K L</kbd> スライドパッド · <kbd>T F G H</kbd> Cスティック
+      </div>
+    </section>
+
+    <section data-section="sound" hidden>
+      <div class="menu-group">
+        <button id="audio" type="button" class="menu-row plain">音声: オン</button>
+      </div>
+      <p class="panel-note">音が出ないときは、画面を一度タップしてください。診断情報は「詳細情報」にあります。</p>
+    </section>
+
+    <section data-section="details" hidden>
+      <div id="rom-info"></div>
+      <p class="panel-note version-info"></p>
+      <div class="menu-group">
+        <button type="button" class="menu-row plain update-check">更新を確認</button>
+        <button id="dl-log" type="button" class="menu-row plain">ログを書き出す</button>
+      </div>
+      <table>
+        <tr><td>状態</td><td id="s-status">—</td></tr>
+        <tr><td>描画方式</td><td id="s-renderer">—</td></tr>
+        <tr><td>読み込み時間</td><td id="s-load">—</td></tr>
+        <tr><td>処理したフレーム</td><td id="s-frames">—</td></tr>
+        <tr><td>FPS</td><td id="s-fps">—</td></tr>
+        <tr><td>速度（3DS 59.83fps比）</td><td id="s-speed">—</td></tr>
+        <tr><td>1フレームの時間（平均）</td><td id="s-ms">—</td></tr>
+        <tr><td>内訳（直近1秒）</td><td id="s-perf">—</td></tr>
+        <tr><td>音声</td><td id="s-audio">—</td></tr>
+        <tr><td>音声 AudioContext</td><td id="s-audio-ctx">—</td></tr>
+        <tr><td>音声 状態の履歴</td><td id="s-audio-history">—</td></tr>
+        <tr><td>音声 resume</td><td id="s-audio-resume">—</td></tr>
+        <tr><td>音声 audioSession</td><td id="s-audio-session">—</td></tr>
+        <tr><td>音声 Worklet</td><td id="s-audio-worklet">—</td></tr>
+        <tr><td>入力</td><td id="s-input">—</td></tr>
+        <tr><td>セーブ（IndexedDB）</td><td id="s-saves">—</td></tr>
+        <tr><td>スレッド／メモリ</td><td id="s-mem">—</td></tr>
+        <tr><td>コアのログ</td><td id="s-log">—</td></tr>
+      </table>
+      <details>
+        <summary>チート</summary>
+        <fieldset id="cheat-actions" disabled>
+          <label for="cheat-name">名前</label>
+          <input id="cheat-name" maxlength="128" placeholder="チートの名前">
+          <label for="cheat-code">Gatewayコード（1行に1命令）</label>
+          <textarea id="cheat-code" rows="4" maxlength="65536" placeholder="XXXXXXXX XXXXXXXX"></textarea>
+          <label><input id="cheat-enabled" type="checkbox"> すぐに有効にする</label>
+          <button id="cheat-add" type="button">チートを追加</button>
+          <div id="cheat-list"></div>
+        </fieldset>
+      </details>
+      <div id="log"></div>
+      <p class="panel-note"><a href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">ソースコード（GPL v3 以降）</a></p>
+    </section>
+  </div>
+</dialog>
 <script>
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('./offline-sw.js').then(async registration => {

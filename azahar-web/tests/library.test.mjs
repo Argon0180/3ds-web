@@ -62,7 +62,7 @@ test('caps very large folders', async () => {
 test('openGame reports files that disappeared from the folder', async () => {
   const gone = { handle: { getFile: async () => { throw Object.assign(new Error('gone'), { name: 'NotFoundError' }); } } };
   await assert.rejects(openGame(gone), { name: 'NotFoundError' });
-  await assert.rejects(openGame({ path: 'x.3ds' }), /riseleziona/);
+  await assert.rejects(openGame({ path: 'x.3ds' }), /選び直して/);
   const file = fakeFile('ok.3ds');
   assert.equal(await openGame({ file }), file);
 });

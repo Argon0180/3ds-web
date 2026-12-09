@@ -8,16 +8,31 @@
 const DIR = 'gb3ds-cloud-library';
 const LOGOUT_PENDING = 'gb3ds-cloud-logout-pending';
 const SAFETY_BYTES = 256 * 1024 * 1024;
+const LAST_KEY = 'gb3ds-cloud-last'; // id of the library game started last (display only)
+
+// Short card names and abstract thumbnail styles (CSS classes, no game artwork).
+const THEMES = [
+  [/オメガルビー|omega\s*ruby/i, 'オメガルビー', 't-ruby'],
+  [/ウルトラサン|ultra\s*sun/i, 'ウルトラサン', 't-sun'],
+  [/ビッグバン|big\s*bang/i, 'ビッグバン', 't-bigbang'],
+  [/WARS/i, 'WARS', 't-wars'],
+];
+export function themeOf(title = '') {
+  const hit = THEMES.find(([re]) => re.test(title));
+  return hit ? { short: hit[1], theme: hit[2] } : { short: title, theme: 't-default' };
+}
 
 export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' }) {
   const $ = (id) => document.getElementById(id);
   const ui = { section: $('cloud-library'), form: $('cloud-login'), pass: $('cloud-pass'), status: $('cloud-status'),
-    list: $('cloud-list'), logout: $('cloud-logout') };
+    list: $('cloud-list'), logout: $('cloud-logout'), title: $('cloud-title'), manage: $('cloud-manage'),
+    recent: $('cloud-recent'), recentWrap: $('cloud-recent-wrap') };
   const state = { online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '' };
   if (!navigator.storage?.getDirectory) {
     ui.section.hidden = false;
     ui.status.textContent = 'このブラウザーは端末内のファイル保存（OPFS）に対応していないため、非公開ライブラリを使えません。';
     ui.form.hidden = true;
+    ui.title.hidden = true;
     return;
   }
 
@@ -58,40 +73,77 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     return b;
   }
 
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  function thumb(item) {
+    const node = el('div', `thumb ${themeOf(item.title).theme}`);
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+  function info(item) {
+    const local = item.local;
+    const pct = item.parts ? Math.floor((100 * (local?.done?.length || 0)) / item.parts) : 0;
+    return { local, pct, busy: state.downloading === item.id,
+      chip: local?.complete ? '端末に保存済み' : local ? `ダウンロード途中 ${pct}%` : `未ダウンロード · ${size(item.size)}` };
+  }
+
   function render() {
     ui.section.hidden = false;
     ui.form.hidden = state.loggedIn || !state.online;
     ui.logout.hidden = !state.loggedIn && !state.local.size;
     ui.logout.textContent = state.loggedIn ? 'ログアウト（端末内のライブラリのゲームも削除）' : '端末内のライブラリのゲームを削除';
     ui.list.replaceChildren();
+    ui.manage?.replaceChildren();
     const items = new Map();
     for (const item of state.remote) items.set(item.id, { ...item, remote: true });
     for (const [id, local] of state.local) items.set(id, { ...local, ...(items.get(id) || {}), local });
-    for (const item of items.values()) {
-      const li = document.createElement('li');
-      const title = document.createElement('span');
-      const local = item.local;
-      const doneParts = local?.done?.length || 0;
-      const pct = item.parts ? Math.floor((100 * doneParts) / item.parts) : 0;
-      title.textContent = `${item.title} · ${size(item.size)}` +
-        (local?.complete ? ' · 端末に保存済み' : local ? ` · ダウンロード途中 ${pct}%` : '');
-      li.append(title);
-      const busy = state.downloading === item.id;
+    ui.title.hidden = !items.size;
+    const order = (item) => { const i = THEMES.findIndex(([re]) => re.test(item.title || '')); return i < 0 ? THEMES.length : i; };
+    for (const item of [...items.values()].sort((a, b) => order(a) - order(b))) {
+      const { local, pct, busy, chip } = info(item);
+      const li = el('li', 'game-card');
+      li.append(thumb(item), el('div', 'game-name', themeOf(item.title).short), el('span', 'chip', chip));
+      li.title = item.title;
+      const actions = el('div', 'card-actions');
       if (busy) {
-        const p = document.createElement('span');
-        p.className = 'cloud-progress';
-        p.textContent = state.progress;
-        li.append(p, button('中止', () => state.worker?.postMessage({ type: 'cancel' })));
+        li.append(el('div', 'cloud-progress', state.progress));
+        actions.append(button('中止', () => state.worker?.postMessage({ type: 'cancel' })));
       } else if (local?.complete) {
-        li.append(button('起動', () => start(item), false), button('端末から削除', () => remove(item)));
+        actions.append(button('起動', () => start(item), false));
       } else if (item.remote && state.loggedIn) {
-        li.append(button(local ? `続きをダウンロード（${pct}%）` : 'ダウンロード', () => download(item), false));
-        if (local) li.append(button('削除', () => remove(item)));
-      } else if (local) {
-        li.append(button('削除', () => remove(item)));
+        actions.append(button(local ? `続きをダウンロード（${pct}%）` : 'ダウンロード', () => download(item), false));
       }
+      li.append(actions);
       if (state.downloading && !busy) for (const b of li.querySelectorAll('button')) b.disabled = true;
       ui.list.append(li);
+      // Removing a downloaded copy lives in the "…" sheet, away from the play buttons.
+      if (local && ui.manage) {
+        const row = el('li');
+        const label = el('span', '', item.title);
+        label.append(el('small', '', `${size(item.size)} · ${local.complete ? '端末に保存済み' : `ダウンロード途中 ${pct}%`}`));
+        const del = button(local.complete ? '端末から削除' : '削除', () => remove(item));
+        del.disabled = !!state.downloading;
+        row.append(label, del);
+        ui.manage.append(row);
+      }
+    }
+    // "最近プレイ": the game started last on this device, if its copy is still complete.
+    let last = null;
+    try { last = localStorage.getItem(LAST_KEY); } catch { /* storage unavailable */ }
+    const recent = last && items.get(last);
+    ui.recentWrap.hidden = !recent?.local?.complete;
+    ui.recent.replaceChildren();
+    if (recent?.local?.complete) {
+      const card = el('div', 'recent-card');
+      const play = button('起動', () => start(recent), false);
+      play.disabled = !!state.downloading;
+      card.title = recent.title;
+      card.append(thumb(recent), el('div', 'game-name', themeOf(recent.title).short), el('span', 'chip', '端末に保存済み'), play);
+      ui.recent.append(card);
     }
   }
 
@@ -266,7 +318,8 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
       const file = await (await handle.getFileHandle(`${item.id}.bin`)).getFile();
       if (file.size !== item.size) throw new Error('端末内のファイルの大きさが一致しません。削除してダウンロードし直してください。');
       log(`[libreria] avvio dalla copia locale ${item.fileName}`);
-      boot(file, { name: item.fileName, noMirror: true });
+      try { localStorage.setItem(LAST_KEY, item.id); } catch { /* display only */ }
+      boot(file, { name: item.fileName, title: themeOf(item.title).short, noMirror: true });
     } catch (err) {
       notice(`起動できません: ${err.message || err}`, 'bad');
     }
