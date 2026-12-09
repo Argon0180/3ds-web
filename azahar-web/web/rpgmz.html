@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:,">
+<title>RPGツクールMZ</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; overflow: hidden;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+  #menu-btn { position: fixed; z-index: 3; left: calc(env(safe-area-inset-left) + 6px); top: calc(env(safe-area-inset-top) + 6px);
+    width: 36px; height: 36px; border-radius: 18px; border: 1px solid #fff3; background: #0008; color: #fffc;
+    font-size: 18px; line-height: 1; opacity: .45; padding: 0; }
+  #menu-btn:active { opacity: 1; }
+  #message { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+    text-align: center; z-index: 2; }
+  #message[hidden], #hint[hidden] { display: none; }
+  #hint { position: fixed; z-index: 2; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 12px); transform: translateX(-50%);
+    background: #000c; border: 1px solid #fff3; border-radius: 10px; padding: 6px 12px; font-size: 13px; pointer-events: none; white-space: nowrap; }
+  dialog { background: #16171b; color: #e8e8ea; border: 1px solid #fff2; border-radius: 14px; padding: 16px; width: min(92vw, 380px);
+    max-height: 86vh; overflow: auto; }
+  dialog::backdrop { background: #0009; }
+  dialog h2 { font-size: 16px; margin: 0 0 10px; }
+  dialog button, dialog label.button { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 11px 12px;
+    border-radius: 10px; border: 1px solid #fff2; background: #24262c; color: inherit; font: inherit; text-align: left; }
+  dialog button.primary { background: #2f6fde; border-color: #2f6fde; text-align: center; }
+  dialog .note { font-size: 12px; color: #9a9ba3; margin: 4px 0 0; }
+  #import-result { white-space: pre-wrap; font-size: 13px; }
+  a { color: #8ab4ff; }
+</style>
+</head>
+<body>
+<iframe id="game" title="ゲーム" allow="autoplay; fullscreen; gamepad" hidden></iframe>
+<div id="message" role="status">準備しています…</div>
+<div id="hint" hidden>横向きにすると大きく表示されます</div>
+<button id="menu-btn" type="button" aria-label="メニュー" hidden>≡</button>
+<dialog id="menu">
+  <h2 id="menu-title">メニュー</h2>
+  <button id="menu-close" type="button" class="primary">ゲームに戻る</button>
+  <button id="menu-home" type="button">ホームへ戻る</button>
+  <button id="menu-reload" type="button">ゲームを再読み込み（タイトルへ）</button>
+  <label class="button" for="import-file">PCのセーブを取り込む（.rmmzsave）</label>
+  <input id="import-file" type="file" accept=".rmmzsave" multiple hidden>
+  <p class="note">PC版の save フォルダーの file*.rmmzsave と global.rmmzsave をまとめて選んでください。ブラウザー内に同じ番号のセーブがあるときは上書きせずに飛ばします。</p>
+  <p id="import-result" role="status"></p>
+  <p class="note">セーブはこの端末のブラウザー内（このゲーム専用の領域）に保存されます。3DSのセーブとは別です。</p>
+</dialog>
+<script type="module" src="./gaemboy3ds-rpgmz-page.js?v=26"></script>
+</body>
+</html>

@@ -5,6 +5,8 @@
 // Logged out (button): every downloaded library game is deleted from this device; saves are kept.
 // Session expired (30 days) without logging out: downloaded games stay playable offline, new
 // downloads need a new login.
+import { readyInfo, removeCaches } from './gaemboy3ds-rpgmz.js?v=26';
+
 const DIR = 'gb3ds-cloud-library';
 const LOGOUT_PENDING = 'gb3ds-cloud-logout-pending';
 const SAFETY_BYTES = 256 * 1024 * 1024;
@@ -88,8 +90,9 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     const local = item.local;
     const pct = item.parts ? Math.floor((100 * (local?.done?.length || 0)) / item.parts) : 0;
     const busy = state.downloading === item.id;
+    const kind = item.kind === 'rpgmz' ? 'MZ · ' : '';
     return { local, pct, busy,
-      chip: busy ? 'ダウンロード中' : local?.complete ? '端末に保存済み' : local ? `ダウンロード途中 ${pct}%` : `未ダウンロード · ${size(item.size)}` };
+      chip: kind + (busy ? 'ダウンロード中' : local?.complete ? '端末に保存済み' : local ? `ダウンロード途中 ${pct}%` : `未ダウンロード · ${size(item.size)}`) };
   }
 
   function render() {
@@ -208,6 +211,7 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
   };
 
   async function wipeLocal() {
+    await removeCaches(); // unpacked RPG Maker MZ games (Cache Storage gb3ds-rpgmz-*)
     try { await (await navigator.storage.getDirectory()).removeEntry(DIR, { recursive: true }); } catch (err) {
       if (err?.name !== 'NotFoundError') throw err;
     }
@@ -244,6 +248,7 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     if (!confirm(`「${item.title}」をこの端末から削除します（${size(item.size)}）。セーブは削除しません。`)) return;
     const handle = await dir(true);
     for (const ext of ['bin', 'json']) await handle.removeEntry(`${item.id}.${ext}`).catch(() => {});
+    await removeCaches({ id: item.id }).catch(() => {});
     await refresh();
   }
 
@@ -286,6 +291,10 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
             state.progress = `通信エラー、${data.wait / 1000}秒後に再試行（${data.attempt}回目）`;
             const p = ui.list.querySelector('.cloud-progress');
             if (p) p.textContent = state.progress;
+          } else if (data.type === 'extract') {
+            state.progress = `端末内に展開中 ${data.done}/${data.total || '…'}`;
+            const p = ui.list.querySelector('.cloud-progress');
+            if (p) p.textContent = state.progress;
           } else if (data.type === 'complete') {
             status(`ダウンロード完了: ${item.title}（全パーツをSHA-256で確認済み）`);
             resolve();
@@ -313,7 +322,58 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     }
   }
 
+  // One request to the download worker (unpack / reset an RPG Maker MZ item).
+  function workerTask(message, onProgress = () => {}) {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(`./gaemboy3ds-cloud-worker.js?v=${version}`, { type: 'module' });
+      const done = (fn, value) => { worker.terminate(); fn(value); };
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'extract') onProgress(data);
+        else if (data.type === 'complete') done(resolve);
+        else if (data.type === 'failed') done(reject, new Error(data.message));
+      };
+      worker.onerror = (e) => done(reject, new Error(e.message || '処理が停止しました'));
+      worker.postMessage(message);
+    });
+  }
+
+  // RPG Maker MZ: unpacked into Cache Storage, played on rpgmz.html (served by offline-sw.js).
+  async function startRpgmz(item) {
+    const local = state.local.get(item.id);
+    const base = new URL('./', location.href).href;
+    let ready = await readyInfo(item.id, { base });
+    if (!ready || (local?.sha256 && ready.sha256 !== local.sha256)) {
+      if (!navigator.serviceWorker?.controller) throw new Error('オフライン用の準備が終わっていません。少し待ってから再読み込みしてください。');
+      if (local?.extracted) {
+        await workerTask({ type: 'reset', id: item.id });
+        await refresh();
+        throw new Error('端末内に展開したデータが消えていました。もう一度ダウンロードしてください。');
+      }
+      state.downloading = item.id;
+      state.progress = '端末内に展開中…';
+      render();
+      try {
+        await workerTask({ type: 'extract', id: item.id }, (d) => {
+          state.progress = `端末内に展開中 ${d.done}/${d.total || '…'}`;
+          const p = ui.list.querySelector('.cloud-progress');
+          if (p) p.textContent = state.progress;
+        });
+      } finally {
+        state.downloading = null;
+        await refresh();
+      }
+      ready = await readyInfo(item.id, { base });
+      if (!ready) throw new Error('展開に失敗しました。');
+    }
+    try { localStorage.setItem(LAST_KEY, item.id); } catch { /* display only */ }
+    log(`[libreria] RPGツクールMZ ${item.id}`);
+    location.href = `./rpgmz.html?id=${item.id}`;
+  }
+
   async function start(item) {
+    if ((item.kind || item.local?.kind || state.local.get(item.id)?.kind) === 'rpgmz') {
+      return startRpgmz(item).catch((err) => notice(`起動できません: ${err.message || err}`, 'bad'));
+    }
     try {
       const handle = await dir();
       const file = await (await handle.getFileHandle(`${item.id}.bin`)).getFile();

@@ -44,12 +44,15 @@ def rebuild_index(out):
     items = []
     for manifest in sorted(out.glob('*/manifest.json')):
         m = json.loads(manifest.read_text(encoding='utf8'))
-        items.append({k: m[k] for k in ('id', 'title', 'fileName', 'size', 'sha256', 'partSize')} | {'parts': len(m['parts'])})
+        item = {k: m[k] for k in ('id', 'title', 'fileName', 'size', 'sha256', 'partSize')} | {'parts': len(m['parts'])}
+        if m.get('kind'):
+            item['kind'] = m['kind']  # e.g. "rpgmz" (make-rpgmz-package.py); absent for 3DS games
+        items.append(item)
     (out / 'index.json').write_text(json.dumps({'version': 1, 'items': items}, ensure_ascii=False, indent=1) + '\n', encoding='utf8')
     return items
 
 
-def add(source, title, out):
+def add(source, title, out, kind=None, extra=None):
     source = Path(source)
     size = source.stat().st_size
     if size <= 0:
@@ -89,6 +92,9 @@ def add(source, title, out):
         raise SystemExit('source changed while splitting')
     manifest = {'version': 1, 'id': item_id, 'title': title, 'fileName': source.name, 'size': size,
                 'sha256': total, 'partSize': PART, 'parts': parts}
+    if kind:
+        manifest['kind'] = kind
+        manifest.update(extra or {})
     (item / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf8')
     rebuild_index(out)
     print(json.dumps({'id': item_id, 'parts': len(parts), 'size': size, 'sha256': total}))

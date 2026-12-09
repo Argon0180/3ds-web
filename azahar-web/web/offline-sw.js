@@ -10,6 +10,32 @@ const CACHE = `3ds-web-${VERSION}`;
 const META = '3ds-web-meta';
 const base = new URL('./', self.location.href);
 const PRIVATE = /^\/(?:library|auth)(?:[/.]|$)/i;
+// RPG Maker MZ games unpacked on this device (gaemboy3ds-rpgmz.js): rpgmz/<id>/<path> is answered
+// from the cache gb3ds-rpgmz-<id> only, never from the network (no Cloudflare requests while playing).
+const RPGMZ = /^rpgmz\/([0-9a-f]{16})\/(.+)$/;
+
+// Must match entryKey() in gaemboy3ds-rpgmz.js: case-insensitive, NFC, one encoding per segment.
+function rpgmzKey(rest) {
+  return rest.split('/').map((s) => {
+    let text = s;
+    try { text = decodeURIComponent(s); } catch { /* keep as is */ }
+    return encodeURIComponent(text.normalize('NFC').toLowerCase());
+  }).join('/');
+}
+
+async function rpgmzResponse(id, rest) {
+  const key = new URL(`rpgmz/${id}/${rpgmzKey(rest)}`, base);
+  let hit;
+  try { hit = await caches.match(key, { cacheName: `gb3ds-rpgmz-${id}` }); } catch { hit = undefined; }
+  if (hit) return hit;
+  return new Response(rest.toLowerCase() === 'index.html'
+    ? '<!doctype html><meta charset="utf-8"><p style="color:#ccc;font:16px sans-serif">このゲームは端末内に準備されていません。ホームから起動し直してください。</p>'
+    : 'Not found', {
+    status: 404,
+    headers: { 'Content-Type': rest.toLowerCase() === 'index.html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
+      'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' },
+  });
+}
 
 function isolated(response) {
   const headers = new Headers(response.headers);
@@ -87,6 +113,12 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  const game = url.origin === base.origin && url.pathname.startsWith(base.pathname) &&
+    RPGMZ.exec(url.pathname.slice(base.pathname.length));
+  if (game && (event.request.method === 'GET' || event.request.method === 'HEAD')) {
+    event.respondWith(rpgmzResponse(game[1], game[2]));
+    return;
+  }
   if (event.request.method !== 'GET' || url.origin !== base.origin || url.pathname.includes('/api/') ||
       PRIVATE.test(url.pathname.slice(base.pathname.length - 1))) return; // private data: network only
   event.respondWith((async () => {

@@ -1,0 +1,120 @@
+// Play screen for an RPG Maker MZ game of the private library (rpgmz.html?id=<id>).
+// The game runs in a same-origin iframe whose files come from this device only (offline-sw.js
+// serves rpgmz/<id>/... from Cache Storage). Touch controls are the game's own.
+import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
+
+const $ = (id) => document.getElementById(id);
+const frame = $('game');
+const message = $('message');
+const menu = $('menu');
+const id = new URLSearchParams(location.search).get('id') || '';
+const base = new URL('./', location.href).href;
+
+function show(text, html = false) {
+  message.hidden = false;
+  if (html) message.innerHTML = text; else message.textContent = text;
+}
+
+async function controlled() {
+  if (!('serviceWorker' in navigator)) return false;
+  if (navigator.serviceWorker.controller) return true;
+  // First visit without the offline worker: register it, then reload once so it controls the page.
+  await navigator.serviceWorker.register('./offline-sw.js');
+  await navigator.serviceWorker.ready;
+  if (!sessionStorage.getItem('rpgmz-reload')) {
+    sessionStorage.setItem('rpgmz-reload', '1');
+    location.reload();
+    return new Promise(() => {});
+  }
+  return !!navigator.serviceWorker.controller;
+}
+
+function hint() {
+  const el = $('hint');
+  const portrait = () => innerHeight > innerWidth * 1.1;
+  if (!portrait()) return;
+  el.hidden = false;
+  const hide = () => { el.hidden = true; };
+  setTimeout(hide, 5000);
+  addEventListener('resize', () => { if (!portrait()) hide(); });
+}
+
+async function gameWindow(timeoutMs = 20000) {
+  const t0 = Date.now();
+  for (;;) {
+    const win = frame.contentWindow;
+    if (win?.$dataSystem && win.StorageManager && win.localforage && win.pako) return win;
+    if (Date.now() - t0 > timeoutMs) throw new Error('ゲームの読み込みが終わっていません。タイトル画面が出てからもう一度お試しください。');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+// MZ fills the window only on phones and NW.js; this screen always fits the game to the window
+// (same as pressing F3 in the game). Graphics is ready a moment after the iframe's load event.
+async function stretch() {
+  for (let i = 0; i < 100; i++) {
+    const g = frame.contentWindow?.Graphics;
+    if (g?._app) {
+      if (!g._stretchEnabled) { g._stretchEnabled = true; g._updateAllElements(); }
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+async function main() {
+  if (!ID_RE.test(id)) { show('ゲームが指定されていません。<a href="./">ホームへ戻る</a>', true); return; }
+  if (!(await controlled())) {
+    show('このブラウザーではオフライン用の仕組み（Service Worker）が使えないため起動できません。<a href="./">ホームへ戻る</a>', true);
+    return;
+  }
+  const ready = await readyInfo(id, { base });
+  if (!ready) {
+    show('このゲームは端末内に準備されていません。ホームのゲーム一覧から「起動」し直してください。<br><a href="./">ホームへ戻る</a>', true);
+    return;
+  }
+  document.title = ready.title || 'RPGツクールMZ';
+  $('menu-title').textContent = ready.title || 'メニュー';
+  frame.src = `rpgmz/${id}/index.html`;
+  frame.hidden = false;
+  frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
+  $('menu-btn').hidden = false;
+  hint();
+}
+
+$('menu-btn').onclick = () => { $('import-result').textContent = ''; menu.showModal(); };
+$('menu-close').onclick = () => { menu.close(); frame.focus(); };
+$('menu-home').onclick = () => {
+  if (confirm('ホームへ戻ります。セーブしていない進行は失われます。よろしいですか？')) location.href = './';
+};
+$('menu-reload').onclick = () => {
+  if (!confirm('ゲームを最初（タイトル画面）から読み込み直します。セーブしていない進行は失われます。')) return;
+  menu.close();
+  frame.contentWindow.location.reload();
+};
+$('import-file').onchange = async (event) => {
+  const input = event.target;
+  const out = $('import-result');
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length) return;
+  out.textContent = '取り込んでいます…';
+  try {
+    const win = await gameWindow();
+    const report = await importSaves(win, await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))));
+    const lines = [];
+    if (report.imported.length) lines.push(`取り込みました: ${report.imported.join('、')}`);
+    if (report.skipped.length) lines.push(`ブラウザー内に既にあるため飛ばしました: ${report.skipped.join('、')}`);
+    if (report.invalid.length) lines.push(`読めない／対象外のファイル: ${report.invalid.join('、')}`);
+    if (!lines.length) lines.push('取り込むものがありませんでした。');
+    out.textContent = lines.join('\n');
+    if (report.imported.length) {
+      out.textContent += '\nゲームを読み込み直します…';
+      setTimeout(() => { menu.close(); frame.contentWindow.location.reload(); }, 1200);
+    }
+  } catch (err) {
+    out.textContent = `取り込めませんでした: ${err.message || err}`;
+  }
+};
+
+main().catch((err) => show(`起動できません: ${err.message || err}`));
