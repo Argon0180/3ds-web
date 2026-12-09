@@ -166,3 +166,18 @@ body.playing #notice {
 .cheat-item pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
 #menu-status:empty, #feature-status:empty { display: none; }
 #feature-status, #menu-status { margin-bottom: 8px; font-size: .85rem; }
+
+/* update banner and private library */
+#update-banner { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center;
+  padding: .6rem .8rem; margin: 0 0 .8rem; border-radius: 8px; background: #1d3557; color: #fff; }
+#update-banner.bad { background: #7a1f1f; }
+#update-banner.good { background: #1f5d3a; }
+#update-banner span { flex: 1 1 14rem; }
+#cloud-library { margin: 1rem 0; }
+#cloud-login { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#cloud-login input { flex: 1 1 12rem; font-size: 16px; padding: .5rem; }
+#cloud-list { list-style: none; padding: 0; }
+#cloud-list li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid #333; }
+#cloud-list li > span:first-child { flex: 1 1 100%; }
+.cloud-progress { flex: 1 1 100%; font-variant-numeric: tabular-nums; }
+#cloud-status.bad { color: #ff8a8a; }

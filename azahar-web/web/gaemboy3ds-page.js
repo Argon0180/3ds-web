@@ -1,4 +1,6 @@
-import { parseBackup } from './parse-backup.js';
+import { parseBackup } from './parse-backup.js?v=26';
+import { initUpdates } from './gaemboy3ds-update.js?v=26';
+import { initCloudLibrary } from './gaemboy3ds-cloud.js?v=26';
 let stagedBackup = null;
 // Page side of the GAEMBOY 3DS web POC. The emulator runs in gaemboy3ds-worker.js (+ its pthreads);
 // this page draws frames and writes input through the SharedState struct exported by
@@ -247,7 +249,7 @@ async function ensureAudio() {
   if (audioCtx) return;
   try {
     audioCtx = new AudioContext({ latencyHint: 'interactive' });
-    await audioCtx.audioWorklet.addModule('./gaemboy3ds-audio.js');
+    await audioCtx.audioWorklet.addModule('./gaemboy3ds-audio.js?v=26');
     audioNode = new AudioWorkletNode(audioCtx, 'gaemboy3ds-audio', { outputChannelCount: [2] });
     audioNode.connect(audioCtx.destination);
     audioNode.port.postMessage({ type: 'mute', muted: !audioOn });
@@ -267,19 +269,22 @@ function initAudio() {
 }
 
 // ---------------------------------------------------------------- boot
-function boot(file) {
+// opts.name: file name to use instead of file.name (library copies are stored as <id>.bin);
+// opts.noMirror: the file already is a local OPFS copy, do not mirror it again.
+function boot(file, opts = {}) {
   if (worker) return;
-  if (/\.cia$/i.test(file.name)) { notice('CIAの直接インストールは未対応です。対応済みとは扱いません。', 'bad'); return; }
+  const name = opts.name || file.name;
+  if (/\.cia$/i.test(name)) { notice('CIAの直接インストールは未対応です。対応済みとは扱いません。', 'bad'); return; }
   for (const id of ['demo', 'demo3d']) $(id).disabled = true;
   $('pick').disabled = true;
-  $('rom-info').textContent = `${file.name} · ${(file.size / 1048576).toFixed(1)} MB · letto in locale, nessun upload`;
-  log(`Avvio ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`);
+  $('rom-info').textContent = `${name} · ${(file.size / 1048576).toFixed(1)} MB · letto in locale, nessun upload`;
+  log(`Avvio ${name} (${(file.size / 1048576).toFixed(1)} MB)…`);
   const t0 = performance.now();
   worker = new Worker('./gaemboy3ds-worker.js?v=26', { type: 'module' });
   $('selection-view').hidden = $('selection-footer').hidden = true;
   $('game-view').hidden = false;
   document.body.classList.add('playing');
-  $('game-title').textContent = file.name;
+  $('game-title').textContent = name;
   $('notice').hidden = true;
   $('game-status').textContent = 'Caricamento…';
   canvas.focus({ preventScroll: true });
@@ -386,8 +391,8 @@ function boot(file) {
   // ?shaders=sync disables background shader linking (default: async, draws skipped until ready).
   if (new URLSearchParams(location.search).get('shaders') === 'sync') extraArgs.push('--shaders=sync');
   const hwParam = new URLSearchParams(location.search).get('hwshader');
-  bootedFile = file;
-  bootedSafe = !useSw && (hwParam === '0' || (hwParam !== '1' && !!gpuSafeGames()[gameId(file)]));
+  bootedFile = { name, size: file.size };
+  bootedSafe = !useSw && (hwParam === '0' || (hwParam !== '1' && !!gpuSafeGames()[gameId(bootedFile)]));
   if (bootedSafe) {
     extraArgs.push('--opt=citra_use_hw_shader=disabled');
     log('[gpu] modalità sicura: shader dei vertici emulati sulla CPU (citra_use_hw_shader=disabled)');
@@ -405,10 +410,10 @@ function boot(file) {
   // Ask to keep site storage (saves and the local ROM copy) from being evicted under pressure.
   navigator.storage?.persist?.().catch(() => {});
   if (offscreen) {
-    worker.postMessage({ type: 'boot', file, backup: stagedBackup, extraArgs, canvas: offscreen }, [offscreen]);
+    worker.postMessage({ type: 'boot', file, name, noMirror: !!opts.noMirror, backup: stagedBackup, extraArgs, canvas: offscreen }, [offscreen]);
   } else {
     if (!extraArgs.includes('--sw')) extraArgs.push('--sw');
-    worker.postMessage({ type: 'boot', file, backup: stagedBackup, extraArgs });
+    worker.postMessage({ type: 'boot', file, name, noMirror: !!opts.noMirror, backup: stagedBackup, extraArgs });
   }
 }
 
@@ -1192,3 +1197,16 @@ $('backup-file').onchange = async event => {
   } catch (err) { notice(err.message, 'bad'); }
   event.target.value = '';
 };
+
+// ---------------------------------------------------------------- updates and private library
+// A game counts as running from boot until the page is left (the worker cannot be restarted).
+const gameRunning = () => !!worker && !stopped;
+async function persistSaves() {
+  if (!worker) return;
+  if (!memory) throw new Error('エミュレーターの準備が終わっていません。');
+  if (!storageAvailable) throw new Error('ブラウザー内のセーブ領域を使用できません。');
+  const result = await performFeature('sync-saves');
+  if (!result) throw new Error($('feature-status').textContent || '保存に失敗しました。');
+}
+window.__gb3dsUpdates = initUpdates({ isPlaying: gameRunning, persistSaves, log });
+initCloudLibrary({ boot, notice, log, version: '26' });

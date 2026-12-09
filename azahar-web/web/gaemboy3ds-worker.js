@@ -1,4 +1,4 @@
-import { parseBackup } from './parse-backup.js';
+import { parseBackup } from './parse-backup.js?v=26';
 // Hosts the Emscripten module in a dedicated worker so the user's game file can be mounted with
 // WORKERFS: the core reads it lazily (FileReaderSync on slices), nothing is copied into memory or
 // uploaded anywhere. Saves live in IDBFS (IndexedDB) and are flushed periodically.
@@ -718,17 +718,20 @@ self.onmessage = async ({ data }) => {
   }
   if (data.type !== 'boot' || mod) return;
   const file = data.file;
-  const romName = file.name.replace(/[^\w.\- ]/g, '_');
+  const romName = (data.name || file.name).replace(/[^\w.\- ]/g, '_');
   try {
     const backupEntries = data.backup ? parseBackup(data.backup) : null;
     gameKey = await fingerprint(file);
-    try {
+    // Private-library games already are a local OPFS copy: no second mirror.
+    if (!data.noMirror) try {
       romMirror = await openRomMirror(file, gameKey);
     } catch (err) {
       logLine(`[gaemboy] copia locale della ROM non disponibile: ${err?.name || ''} ${err?.message || err}`);
     }
     mod = await createWithMemoryRetry({
       canvas: data.canvas || undefined,
+      // pthread workers load the same versioned script, so an old page keeps its own version.
+      mainScriptUrlOrBlob: new URL(`gaemboy3ds.js?v=${ASSET_VERSION}`, import.meta.url).href,
       locateFile: (path, prefix) =>
         path.endsWith('.wasm') ? `${prefix}${path}?v=${ASSET_VERSION}` : `${prefix}${path}`,
       arguments: [`/rom/${romName}`, ...(data.extraArgs || [])],

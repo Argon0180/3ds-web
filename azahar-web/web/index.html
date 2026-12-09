@@ -13,6 +13,11 @@
 </head>
 <body>
 <main>
+<div id="update-banner" role="alert" hidden>
+  <span id="update-text"></span>
+  <button id="update-apply" type="button" hidden>今すぐ更新</button>
+  <button id="update-later" type="button" class="alt">閉じる</button>
+</div>
 <section id="selection-view" aria-labelledby="selection-title">
 <h1 id="selection-title">GAEMBOY 3DS</h1>
 <p class="sub">ゲームは端末内で読み込みます。アップロードしません。</p>
@@ -21,6 +26,18 @@
   <button id="lib-pick" type="button" class="alt">ゲームフォルダーを選択…</button><input id="lib-dir" type="file" webkitdirectory multiple>
 </div>
 <button id="import-backup" type="button" class="alt">通常セーブZIPを復元（32MBまで）…</button><input id="backup-file" type="file" accept=".zip">
+<section id="cloud-library" aria-labelledby="cloud-title" hidden>
+  <h2 id="cloud-title">マイライブラリ（非公開）</h2>
+  <form id="cloud-login" hidden>
+    <label for="cloud-pass">合言葉</label>
+    <input id="cloud-pass" name="password" type="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required>
+    <input type="text" name="username" value="gaemboy3ds-library" autocomplete="username" hidden>
+    <button type="submit">ログイン</button>
+  </form>
+  <div id="cloud-status" role="status" aria-live="polite"></div>
+  <ul id="cloud-list"></ul>
+  <button id="cloud-logout" type="button" class="alt" hidden>ログアウト</button>
+</section>
 <section id="library" aria-label="ゲームライブラリ" hidden>
   <h2>ライブラリ</h2>
   <div id="library-actions">
@@ -89,7 +106,9 @@
     <button id="throttle" type="button" class="alt" disabled>Velocità: 60 fps</button>
     <button id="save" type="button" class="alt" disabled>セーブを保存</button>
     <button id="back-library" type="button">ゲームを変更</button>
+    <button type="button" class="alt update-check">更新を確認</button>
   </div>
+  <p class="sub version-info"></p>
   <div id="menu-status" role="status"></div>
   <section class="features" aria-label="Funzioni emulatore">
   <div id="feature-status" role="status" aria-live="polite"></div>
@@ -168,6 +187,7 @@
   Software libero sotto <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU GPL v3 o successiva</a> ·
   <a id="source-link" href="https://github.com/Argon0180/3ds-web/tree/fix-offline-free">Codice sorgente</a> ·
   basato su <a href="https://github.com/azahar-emu/azahar">Azahar</a>. Non affiliato a Nintendo; nessun gioco, BIOS o chiave incluso.
+  <br><span class="version-info"></span> · <button type="button" class="alt update-check">更新を確認</button>
 </footer>
 <script>
 if ('serviceWorker' in navigator && window.isSecureContext) {
