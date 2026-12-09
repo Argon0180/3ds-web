@@ -58,16 +58,17 @@
     <ul id="cloud-list" class="game-grid" role="tabpanel"></ul>
     <p id="cloud-empty" class="list-empty" hidden></p>
     <div id="lan-play" class="lan-play">
-      <div class="lan-row">
-        <button id="lan-open" type="button">PCで遊ぶ（同じWi-Fi）</button>
-        <button id="lan-edit" type="button" class="alt">アドレス</button>
-      </div>
-      <p class="lan-note">PCのゲームをダウンロードせずに遊びます。接続先: <span id="lan-where">未設定</span></p>
+      <div class="lan-head"><b>PCで遊ぶ（同じWi-Fi）</b><div class="lan-row"><button id="lan-retry" type="button" class="alt" hidden>再接続</button><button id="lan-edit" type="button" class="alt">設定</button></div></div>
+      <p id="lan-status" class="lan-note" role="status"></p>
+      <a id="lan-cert" class="lan-note lan-link" target="_blank" rel="noopener" hidden>iPhoneにPCの証明書を入れる（最初の1回だけ）</a>
       <form id="lan-form" class="lan-form" hidden>
         <label for="lan-address">PCのアドレス（PCのサーバーが表示したもの）</label>
         <input id="lan-address" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.10:8765">
-        <div class="lan-row"><button type="submit">保存して開く</button><button id="lan-cancel" type="button" class="alt">やめる</button></div>
+        <label for="lan-pass">合言葉（PCの設定ファイルにあるもの。この端末には保存しません）</label>
+        <input id="lan-pass" type="password" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <div class="lan-row"><button type="submit">接続</button><button id="lan-cancel" type="button" class="alt">閉じる</button></div>
         <p id="lan-error" class="lan-note bad" role="alert"></p>
+        <a id="lan-direct" class="lan-note lan-link" target="_blank" rel="noopener" hidden>PCのページを直接開く（予備）</a>
       </form>
     </div>
     <div id="cloud-status" role="status" aria-live="polite"></div>

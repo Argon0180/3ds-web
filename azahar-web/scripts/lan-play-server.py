@@ -1,32 +1,46 @@
 #!/usr/bin/env python3
 """Play the PC games (RPG Maker MZ) of this PC from a phone on the same Wi-Fi, without downloading.
 
-Python standard library only. Serves, over plain http inside the home network:
-  /                     login (passphrase) or the list of games
-  /app/<file>           the play screen of the web app (rpgmz.html and its scripts, read from
-                        azahar-web/web; virtual buttons and the ≡ menu included)
+Python standard library only (plus the openssl command for the certificates, which Git for Windows
+includes). Serves, inside the home network:
   /games/<id>/<path>    the browser part of a game (index.html and audio css data effects fonts icon
                         img js movies). Never the NW.js runtime, save/ or logs; nothing outside the
-                        game folder.
-  /api/...              game list and saves
+                        game folder. index.html gets a small script that keeps saves on this PC.
+  /games/<id>/__lan/saves/[<name>]   saves of the game (list, GET, PUT, DELETE)
+  /api/games            the list of games;  POST /api/token  passphrase -> token (for the app)
+  /                     login (passphrase) and the list of games, for a browser opening this server
+  /app/<file>           the play screen of the web app (rpgmz.html and its scripts, read from
+                        azahar-web/web), for the page above
 Saves are kept on this PC in SAVE_DIR/<id>/ (default work/lan-saves/<id>/), one file per save in
 the same format as the game's own save/*.rmmzsave. The game's save/ folder is only read: on the
 first start of a game its *.rmmzsave files are copied into SAVE_DIR/<id>/ once.
 
+https: with `init-tls` this PC gets its own certificate authority (CA) and a server certificate; the
+server then listens with https (the web app on https can only reach https), and serves the CA
+certificate (never a key) with plain http on PORT+1 for the phone to install. The CA is limited
+with nameConstraints to private IPv4 addresses, localhost and *.local. Without the files the server
+runs with http as before. The server certificate is renewed at start when the LAN IP changed or it
+expires within 30 days.
+
+The web app (https://3ds-web.pocket-lab.workers.dev, or http://localhost for development) plays the
+games in its own page: its Service Worker relays rpgmz-lan/<id>/... to /games/<id>/... with
+"Authorization: Bearer <token>" (CORS, preflight answered for the allowed origins only).
+
 Only clients with a private or loopback address are answered (X-Forwarded-For and similar headers
 are ignored), the Host header must be an IP address, localhost or a name listed in the config
 (against DNS rebinding), and everything but the login needs the session cookie (HttpOnly,
-SameSite=Lax, so the link from the app's home works). Writes also need the header X-LAN-Play: 1 (no cross-site form can send it).
+SameSite=Lax) or a token. Writes also need the header X-LAN-Play: 1 (no cross-site form can send it).
 
 Config (JSON, keep it outside git, e.g. work/lan-play/config.json):
   { "port": 8765, "bind": "0.0.0.0", "passphrase": "...", "saveDir": "work/lan-saves",
-    "hostNames": ["my-pc.local"],
+    "hostNames": ["my-pc.local"], "allowOrigins": [], "tlsDir": "../private/lan-tls",
     "games": [ { "id": "tsuma", "title": "Title", "path": "D:/Games/Some MZ game" } ] }
   id: 1-32 of a-z 0-9 - _ . Relative paths are relative to the config file's folder.
 
 usage:
-  lan-play-server.py [CONFIG]          start (CONFIG defaults to work/lan-play/config.json)
-  lan-play-server.py init [CONFIG]     write a config template with a random passphrase"""
+  lan-play-server.py [CONFIG]            start (CONFIG defaults to work/lan-play/config.json)
+  lan-play-server.py init [CONFIG]       write a config template with a random passphrase
+  lan-play-server.py init-tls [CONFIG]   create the CA (once) and the server certificate"""
 import base64
 import hashlib
 import hmac
@@ -38,10 +52,13 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+import uuid
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -50,10 +67,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / 'azahar-web' / 'web'
 DEFAULT_CONFIG = ROOT / 'work' / 'lan-play' / 'config.json'
+DEFAULT_TLS_DIR = ROOT / 'work' / 'private' / 'lan-tls'
+APP_ORIGINS = ('https://3ds-web.pocket-lab.workers.dev',)
+DEV_ORIGIN_RE = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$')
 COOKIE = 'gb3ds_lan'
 SESSION_DAYS = 30
+CA_DAYS = 3650
+SERVER_DAYS = 397  # iOS accepts at most 825 days for certificates of a CA added by the user
+RENEW_DAYS = 30
 GAME_DIRS = ('audio', 'css', 'data', 'effects', 'fonts', 'icon', 'img', 'js', 'movies')
-APP_FILES = ('rpgmz.html', 'gaemboy3ds-rpgmz-page.js', 'gaemboy3ds-rpgmz.js', 'gaemboy3ds-rpgmz-pad.js')
+APP_FILES = ('rpgmz.html', 'gaemboy3ds-rpgmz-page.js', 'gaemboy3ds-rpgmz.js', 'gaemboy3ds-rpgmz-pad.js', 'gaemboy3ds-lan.js')
 ID_RE = re.compile(r'^[a-z0-9_.-]{1,32}$')
 SAVE_NAME_RE = re.compile(r'^(file(?:0|[1-9]\d{0,2})|global|config)$')
 MAX_SAVE = 16 * 1024 * 1024
@@ -63,13 +86,17 @@ TYPES = {
     '.m4a': 'audio/mp4', '.wasm': 'application/wasm', '.woff': 'font/woff', '.woff2': 'font/woff2',
     '.ttf': 'font/ttf', '.otf': 'font/otf', '.webm': 'video/webm', '.mp4': 'video/mp4', '.txt': 'text/plain; charset=utf-8',
 }
+NAME_CONSTRAINTS = ('critical, permitted;IP:10.0.0.0/255.0.0.0, permitted;IP:172.16.0.0/255.240.0.0, '
+                    'permitted;IP:192.168.0.0/255.255.0.0, permitted;IP:127.0.0.0/255.0.0.0, '
+                    'permitted;DNS:localhost, permitted;DNS:.local')
 
-# Patches the game's StorageManager so saves go to this PC (/api/saves) instead of the browser.
-# Injected into the game's index.html as it is served; the file on disk is not changed.
+# Patches the game's StorageManager so saves go to this PC instead of the browser. Injected into the
+# game's index.html as it is served (the file on disk is not changed). The address is relative to
+# the page: /games/<id>/__lan/saves/ here, rpgmz-lan/<id>/__lan/saves/ in the web app (whose
+# Service Worker relays it here).
 SAVE_SHIM = r"""<script>
 (function () {
-  var id = %s;
-  var base = '/api/saves/' + encodeURIComponent(id) + '/';
+  var base = new URL('__lan/saves/', location.href).href;
   function call(method, name, body) {
     return fetch(base + (name ? encodeURIComponent(name) : ''), { method: method, body: body, cache: 'no-store',
       credentials: 'same-origin', headers: { 'X-LAN-Play': '1', 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -149,6 +176,11 @@ def host_allowed(host, names=()):
         return False
 
 
+def origin_allowed(origin, extra=()):
+    """Origins whose pages may use this server (CORS): the web app and local development."""
+    return bool(origin) and (origin in APP_ORIGINS or origin in extra or bool(DEV_ORIGIN_RE.match(origin)))
+
+
 def safe_game_path(root, rel):
     """Maps a URL path below /games/<id>/ to a file of the game, or None. Only the browser part of
     the game is reachable; '..', absolute paths, drive letters, backslashes and links leaving the
@@ -172,6 +204,24 @@ def safe_game_path(root, rel):
     except ValueError:
         return None
     return target if target.is_file() else None
+
+
+def parse_range(header, size):
+    """'bytes=a-b' (one range) -> (start, end) inclusive; None: whole file; False: unsatisfiable."""
+    if not header:
+        return None
+    m = re.match(r'^bytes=(\d*)-(\d*)$', header.strip())
+    if not m or (not m.group(1) and not m.group(2)):
+        return None
+    if m.group(1):
+        start = int(m.group(1))
+        end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+    else:
+        length = int(m.group(2))
+        if not length:
+            return False
+        start, end = max(0, size - length), size - 1
+    return (start, end) if start <= end and start < size else False
 
 
 def make_session(key, now=None):
@@ -207,6 +257,9 @@ class Config:
         if len(self.passphrase) < 8:
             raise SystemExit('passphrase missing or shorter than 8 characters in the config')
         self.host_names = [str(n) for n in data.get('hostNames', [])]
+        self.allow_origins = tuple(str(o).rstrip('/') for o in data.get('allowOrigins', []))
+        self.tls_dir = (base / data['tlsDir']).resolve() if data.get('tlsDir') else DEFAULT_TLS_DIR
+        self.tls_ips = [str(ipaddress.ip_address(a)) for a in data.get('tlsIps', [])]
         self.save_dir = (base / data.get('saveDir', str(ROOT / 'work' / 'lan-saves'))).resolve()
         self.games = {}
         for g in data.get('games', []):
@@ -234,15 +287,16 @@ class Saves:
 
     def folder(self, gid):
         folder = self.config.save_dir / gid
-        if not folder.exists():
-            folder.mkdir(parents=True)
-            # First start: copy the PC saves once (the game's save/ folder is only read).
-            src = self.config.games[gid]['path'] / 'save'
-            if src.is_dir():
-                for f in sorted(src.glob('*.rmmzsave')):
-                    if SAVE_NAME_RE.match(f.stem):
-                        shutil.copyfile(f, folder / f.name)
-            (folder / '.imported').write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf-8')
+        with self.lock:
+            if not folder.exists():
+                folder.mkdir(parents=True)
+                # First start: copy the PC saves once (the game's save/ folder is only read).
+                src = self.config.games[gid]['path'] / 'save'
+                if src.is_dir():
+                    for f in sorted(src.glob('*.rmmzsave')):
+                        if SAVE_NAME_RE.match(f.stem):
+                            shutil.copyfile(f, folder / f.name)
+                (folder / '.imported').write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf-8')
         return folder
 
     def names(self, gid):
@@ -263,9 +317,139 @@ class Saves:
             os.replace(tmp, f)
 
     def remove(self, gid, name):
-        f = self.folder(gid) / f'{name}.rmmzsave'
-        if f.exists():  # kept, renamed: nothing is deleted for good
-            os.replace(f, self.folder(gid) / f'{name}.rmmzsave.removed-{int(time.time())}')
+        folder = self.folder(gid)
+        f = folder / f'{name}.rmmzsave'
+        with self.lock:
+            if f.exists():  # kept, renamed: nothing is deleted for good
+                os.replace(f, folder / f'{name}.rmmzsave.removed-{int(time.time())}')
+
+
+# ---------------------------------------------------------------- certificates (openssl)
+def find_openssl():
+    candidates = [shutil.which('openssl')]
+    for var in ('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)'):
+        for sub in ('mingw64/bin', 'ucrt64/bin', 'usr/bin'):
+            candidates.append(str(Path(os.environ.get(var) or 'C:/nonexistent') / 'Git' / sub / 'openssl.exe'))
+    for sub in ('mingw64/bin', 'usr/bin'):
+        candidates.append(str(Path(os.environ.get('LOCALAPPDATA') or 'C:/nonexistent') / 'Programs' / 'Git' / sub / 'openssl.exe'))
+    for c in candidates:
+        if c and Path(c).is_file():
+            return c
+    raise SystemExit('openssl not found: install Git for Windows (it includes openssl) or put openssl on PATH')
+
+
+class Tls:
+    """CA and server certificate files in config.tls_dir (keys stay there, never served)."""
+
+    def __init__(self, config):
+        self.dir = config.tls_dir
+        self.config = config
+        self.ca_key, self.ca_crt = self.dir / 'ca.key', self.dir / 'ca.crt'
+        self.key, self.crt, self.meta = self.dir / 'server.key', self.dir / 'server.crt', self.dir / 'server.json'
+
+    def has_ca(self):
+        return self.ca_key.is_file() and self.ca_crt.is_file()
+
+    def _run(self, *args):
+        cnf = self.dir / 'openssl-lan.cnf'
+        cnf.write_text('[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = lan-play\n'
+                       '[v3_ca]\nbasicConstraints = critical, CA:TRUE, pathlen:0\nkeyUsage = critical, keyCertSign, cRLSign\n'
+                       f'subjectKeyIdentifier = hash\nnameConstraints = {NAME_CONSTRAINTS}\n', encoding='ascii')
+        env = {**os.environ, 'OPENSSL_CONF': str(cnf), 'MSYS_NO_PATHCONV': '1'}
+        r = subprocess.run([find_openssl(), *map(str, args)], capture_output=True, text=True, env=env)
+        if r.returncode:
+            raise SystemExit(f'openssl {args[0]} failed: {r.stderr.strip()[-400:]}')
+        return r.stdout
+
+    def create_ca(self):
+        if self.has_ca():
+            return False
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', CA_DAYS, '-keyout', self.ca_key,
+                  '-out', self.ca_crt, '-subj', '/CN=GAEMBOY LAN Play CA (this PC only)', '-config', self.dir / 'openssl-lan.cnf',
+                  '-extensions', 'v3_ca')
+        return True
+
+    def issue(self, ips, dns, crt, key, days=SERVER_DAYS):
+        """Server certificate for these SAN entries, signed by the CA (used by tests for bad names too)."""
+        csr = self.dir / f'.{secrets.token_hex(4)}.csr'
+        ext = self.dir / f'.{secrets.token_hex(4)}.ext'
+        san = ', '.join([f'IP:{a}' for a in ips] + [f'DNS:{n}' for n in dns])
+        ext.write_text('[v3_server]\nbasicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\n'
+                       'extendedKeyUsage = serverAuth\nsubjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n'
+                       f'subjectAltName = {san}\n', encoding='ascii')
+        tmp_key, tmp_crt = Path(f'{key}.tmp'), Path(f'{crt}.tmp')
+        try:
+            self._run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-keyout', tmp_key, '-out', csr,
+                      '-subj', '/CN=GAEMBOY LAN Play server', '-config', self.dir / 'openssl-lan.cnf')
+            self._run('x509', '-req', '-in', csr, '-CA', self.ca_crt, '-CAkey', self.ca_key, '-set_serial',
+                      f'0x{secrets.token_hex(16)}', '-days', days, '-sha256', '-extfile', ext, '-extensions', 'v3_server',
+                      '-out', tmp_crt)
+            os.replace(tmp_key, key)
+            os.replace(tmp_crt, crt)
+        finally:
+            for f in (csr, ext, tmp_key, tmp_crt):
+                f.unlink(missing_ok=True)
+
+    def wanted(self):
+        ips = sorted(set(lan_addresses() + ['127.0.0.1'] + self.config.tls_ips), key=ipaddress.ip_address)
+        dns = ['localhost'] + sorted(n.lower() for n in self.config.host_names if n.lower().endswith('.local'))
+        return ips, dns
+
+    def ensure_server(self):
+        """Issues the server certificate when missing, for other addresses or expiring soon."""
+        ips, dns = self.wanted()
+        try:
+            meta = json.loads(self.meta.read_text(encoding='utf-8'))
+            if (self.key.is_file() and self.crt.is_file() and set(ips) <= set(meta['ips']) and set(dns) <= set(meta['dns'])
+                    and meta['notAfter'] - time.time() > RENEW_DAYS * 86400 and meta.get('ca') == self.ca_fingerprint()):
+                return False
+        except (OSError, ValueError, KeyError):
+            pass
+        self.issue(ips, dns, self.crt, self.key)
+        self.meta.write_text(json.dumps({'ips': ips, 'dns': dns, 'notAfter': int(time.time() + SERVER_DAYS * 86400),
+                                         'ca': self.ca_fingerprint()}), encoding='utf-8')
+        return True
+
+    def ca_der(self):
+        return ssl.PEM_cert_to_DER_cert(self.ca_crt.read_text(encoding='ascii'))
+
+    def ca_fingerprint(self):
+        return hashlib.sha256(self.ca_der()).hexdigest()
+
+    def context(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(self.crt, self.key)
+        return ctx
+
+    def mobileconfig(self):
+        """An (unsigned) iOS profile holding the CA certificate only."""
+        fp = self.ca_fingerprint()
+        u1 = str(uuid.uuid5(uuid.NAMESPACE_URL, f'gaemboy-lan-ca:{fp}')).upper()
+        u2 = str(uuid.uuid5(uuid.NAMESPACE_URL, f'gaemboy-lan-profile:{fp}')).upper()
+        der = base64.b64encode(self.ca_der()).decode()
+        return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><array><dict>
+<key>PayloadCertificateFileName</key><string>gaemboy-lan-ca.cer</string>
+<key>PayloadContent</key><data>{der}</data>
+<key>PayloadDescription</key><string>PCで遊ぶ（同じWi-Fi）のサーバーを確認するための証明書です。家のネットワークのアドレスだけに使えます。</string>
+<key>PayloadDisplayName</key><string>GAEMBOY LAN Play CA</string>
+<key>PayloadIdentifier</key><string>local.gaemboy.lanplay.ca.{u1}</string>
+<key>PayloadType</key><string>com.apple.security.root</string>
+<key>PayloadUUID</key><string>{u1}</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></array>
+<key>PayloadDisplayName</key><string>GAEMBOY PCで遊ぶ（証明書）</string>
+<key>PayloadIdentifier</key><string>local.gaemboy.lanplay.{u2}</string>
+<key>PayloadRemovalDisallowed</key><false/>
+<key>PayloadType</key><string>Configuration</string>
+<key>PayloadUUID</key><string>{u2}</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></plist>
+"""
 
 
 # ---------------------------------------------------------------- pages
@@ -273,12 +457,12 @@ STYLE = """<meta name="viewport" content="width=device-width, initial-scale=1, v
 <style>
  body{margin:0;background:#111216;color:#f2f3f5;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",sans-serif;
   padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left))}
- main{max-width:560px;margin:0 auto} h1{font-size:26px;margin:8px 0 18px} p{color:#9a9ea6;font-size:14px}
+ main{max-width:560px;margin:0 auto} h1{font-size:26px;margin:8px 0 18px} p,li{color:#9a9ea6;font-size:14px}
  .card{background:#1e2024;border:1px solid #2a2c31;border-radius:16px;padding:14px;margin:0 0 12px;display:flex;align-items:center;gap:12px}
  .card b{flex:1;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- a.btn,button{background:#3a7bd9;color:#fff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:600;text-decoration:none}
+ a.btn,button{background:#3a7bd9;color:#fff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:600;text-decoration:none;display:inline-block}
  input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #2a2c31;background:#15171b;color:inherit;font:inherit;margin:6px 0 12px}
- .bad{color:#f28b82} .chip{font-size:12px;color:#c3c6cc;background:#2c2e33;border-radius:7px;padding:2px 8px}
+ .bad{color:#f28b82} .chip{font-size:12px;color:#c3c6cc;background:#2c2e33;border-radius:7px;padding:2px 8px} code{color:#e8eaed}
 </style>"""
 
 
@@ -306,13 +490,29 @@ def list_page(games):
 <form method="post" action="/logout"><button type="submit" style="background:#2c2e33">ログアウト</button></form></main></body></html>"""
 
 
+def ca_page(port):
+    return f"""<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>証明書（PCで遊ぶ）</title>{STYLE}</head><body><main>
+<h1>iPhoneに証明書を入れる</h1>
+<p>アプリの中でPCのゲームを遊ぶには、このPC専用の証明書をiPhoneに入れて信頼します（最初の1回だけ）。</p>
+<p><a class="btn" href="/ca.mobileconfig">証明書をダウンロード</a></p>
+<ol><li>「このWebサイトは構成プロファイルをダウンロードしようとしています」で「許可」。</li>
+<li>設定 → 一般 → VPNとデバイス管理 →「GAEMBOY PCで遊ぶ（証明書）」→ インストール。</li>
+<li>設定 → 一般 → 情報 → 証明書信頼設定 →「GAEMBOY LAN Play CA」をオンにする。</li></ol>
+<p>この証明書は家のネットワークのアドレス（192.168.x.x など）と localhost・.local にだけ使えるように制限しています。
+ゲームのサーバーは <code>https://（このPCのアドレス）:{port}/</code> です。</p>
+<p>.cer の形が必要なときは <a href="/ca.crt">こちら</a>。</p></main></body></html>"""
+
+
 # ---------------------------------------------------------------- server
 class Handler(BaseHTTPRequestHandler):
     server_version = 'lan-play'
     sys_version = ''
+    protocol_version = 'HTTP/1.1'
+    timeout = 60
     config = None
     saves = None
     failures = {}
+    cors = None
 
     def log_message(self, fmt, *args):
         sys.stderr.write(f'{self.client_address[0]} {fmt % args}\n')
@@ -321,6 +521,8 @@ class Handler(BaseHTTPRequestHandler):
     def send(self, status, body=b'', ctype='text/plain; charset=utf-8', headers=None, cache='no-store'):
         if isinstance(body, str):
             body = body.encode('utf-8')
+        if int(status) >= 400:
+            self.close_connection = True  # an unread request body must not become the next request
         self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -328,18 +530,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'same-origin')  # 'no-referrer' makes form posts send Origin: null
         self.send_header('X-Frame-Options', 'SAMEORIGIN')
+        self.send_header('Cross-Origin-Resource-Policy', 'cross-origin')
+        self.send_header('Vary', 'Origin')
+        if self.cors:
+            self.send_header('Access-Control-Allow-Origin', self.cors)
+            self.send_header('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length')
         for k, v in (headers or {}).items():
             self.send_header(k, v)
+        if self.close_connection:
+            self.send_header('Connection', 'close')
         self.end_headers()
         if self.command != 'HEAD':
             self.wfile.write(body)
 
     def logged_in(self):
+        auth = self.headers.get('Authorization') or ''
+        if auth.startswith('Bearer '):
+            return check_session(self.config.key, auth[len('Bearer '):].strip())
         cookie = SimpleCookie(self.headers.get('Cookie') or '')
         return COOKIE in cookie and check_session(self.config.key, cookie[COOKIE].value)
 
     def gate(self):
         """Network and host checks for every request; False when already answered."""
+        origin = (self.headers.get('Origin') or '').rstrip('/')
+        self.cors = origin if origin_allowed(origin, self.config.allow_origins) else None
         if not client_allowed(self.client_address[0]):
             self.send(HTTPStatus.FORBIDDEN, '家のネットワーク（プライベートIP）からのみ接続できます。')
             return False
@@ -348,11 +562,9 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def same_origin_write(self):
+    def same_origin(self):
         origin = self.headers.get('Origin')
-        if origin and urllib.parse.urlsplit(origin).netloc.lower() != (self.headers.get('Host') or '').lower():
-            return False
-        return True
+        return not origin or urllib.parse.urlsplit(origin).netloc.lower() == (self.headers.get('Host') or '').lower()
 
     def read_body(self, limit):
         length = int(self.headers.get('Content-Length') or 0)
@@ -360,15 +572,65 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.rfile.read(length)
 
+    def json(self, status, data):
+        return self.send(status, json.dumps(data, ensure_ascii=False), 'application/json; charset=utf-8')
+
+    def check_pass(self, given):
+        ip = self.client_address[0]
+        if hmac.compare_digest(hashlib.sha256(normalize_pass(given).encode()).digest(),
+                               hashlib.sha256(self.config.passphrase.encode()).digest()):
+            self.failures.pop(ip, None)
+            return True
+        self.failures[ip] = self.failures.get(ip, 0) + 1
+        time.sleep(min(5, self.failures[ip]))  # slows down guessing
+        return False
+
+    def send_file(self, target):
+        size = target.stat().st_size
+        ctype = TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
+        span = parse_range(self.headers.get('Range'), size)
+        if span is False:
+            return self.send(416, '', headers={'Content-Range': f'bytes */{size}'})
+        with open(target, 'rb') as f:
+            if span:
+                f.seek(span[0])
+                data = f.read(span[1] - span[0] + 1)
+                return self.send(206, data, ctype, cache='private, max-age=3600',
+                                 headers={'Content-Range': f'bytes {span[0]}-{span[1]}/{size}', 'Accept-Ranges': 'bytes'})
+            return self.send(200, f.read(), ctype, cache='private, max-age=3600', headers={'Accept-Ranges': 'bytes'})
+
+    def save_target(self, path):
+        """(game id, save name or '') for /games/<id>/__lan/saves/[<name>], else None."""
+        m = re.match(r'^/games/([^/]+)/__lan/saves/([^/]*)$', path)
+        if not m or m.group(1) not in self.config.games:
+            return None
+        name = urllib.parse.unquote(m.group(2))
+        return (m.group(1), name) if name == '' or SAVE_NAME_RE.match(name) else (m.group(1), None)
+
+    def write_allowed(self):
+        return self.headers.get('X-LAN-Play') == '1' and (self.same_origin() or bool(self.cors))
+
     # -- methods
+    def do_OPTIONS(self):
+        """CORS preflight, for the web app's pages and Service Worker only."""
+        if not self.gate():
+            return
+        if not self.cors:
+            return self.send(403, '許可されていないサイトです。')
+        headers = {'Access-Control-Allow-Methods': 'GET, HEAD, PUT, DELETE, POST',
+                   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-LAN-Play, Range',
+                   'Access-Control-Max-Age': '600'}
+        if self.headers.get('Access-Control-Request-Private-Network') == 'true':
+            headers['Access-Control-Allow-Private-Network'] = 'true'
+        return self.send(204, '', headers=headers)
+
     def do_HEAD(self):
         self.do_GET()
 
     def do_GET(self):
         if not self.gate():
             return
-        url = urllib.parse.urlsplit(self.path)
-        path = url.path
+        path = urllib.parse.urlsplit(self.path).path
         if path in ('/', '/index.html'):
             return self.send(200, list_page(self.config.games.values()) if self.logged_in() else login_page(), 'text/html; charset=utf-8')
         if not self.logged_in():
@@ -378,50 +640,54 @@ class Handler(BaseHTTPRequestHandler):
             if name not in APP_FILES:
                 return self.send(404, 'ありません。')
             return self.send(200, (WEB / name).read_bytes(), TYPES[Path(name).suffix])
+        save = self.save_target(path)
+        if save:
+            gid, name = save
+            if name == '':
+                return self.json(200, self.saves.names(gid))
+            if name is None:
+                return self.send(400, '不正な名前です。')
+            data = self.saves.read(gid, name)
+            return self.send(200, data, 'text/plain; charset=utf-8') if data is not None else self.send(404, 'なし')
         m = re.match(r'^/games/([^/]+)/(.+)$', path)
         if m:
             game = self.config.games.get(m.group(1))
             target = game and safe_game_path(game['path'], m.group(2))
             if not target:
                 return self.send(404, 'ありません。')
-            data = target.read_bytes()
             if m.group(2).lower() == 'index.html':
-                text = data.decode('utf-8', errors='replace')
-                shim = SAVE_SHIM % json.dumps(game['id'])
-                text = text.replace('</head>', shim + '\n</head>', 1) if '</head>' in text else shim + text
+                text = target.read_text(encoding='utf-8', errors='replace')
+                text = text.replace('</head>', SAVE_SHIM + '\n</head>', 1) if '</head>' in text else SAVE_SHIM + text
                 return self.send(200, text, 'text/html; charset=utf-8')
-            ctype = TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
-            return self.send(200, data, ctype, cache='private, max-age=3600')
+            return self.send_file(target)
         if path == '/api/games':
-            return self.send(200, json.dumps([{'id': g['id'], 'title': g['title']} for g in self.config.games.values()],
-                                             ensure_ascii=False), 'application/json; charset=utf-8')
-        m = re.match(r'^/api/saves/([^/]+)/([^/]*)$', path)
-        if m and m.group(1) in self.config.games:
-            gid, name = m.group(1), urllib.parse.unquote(m.group(2))
-            if not name:
-                return self.send(200, json.dumps(self.saves.names(gid)), 'application/json')
-            if not SAVE_NAME_RE.match(name):
-                return self.send(400, '不正な名前です。')
-            data = self.saves.read(gid, name)
-            return self.send(200, data, 'text/plain; charset=utf-8') if data is not None else self.send(404, 'なし')
+            return self.json(200, [{'id': g['id'], 'title': g['title']} for g in self.config.games.values()])
         return self.send(404, 'ありません。')
 
     def do_POST(self):
         if not self.gate():
             return
         path = urllib.parse.urlsplit(self.path).path
-        if not self.same_origin_write():
+        if path == '/api/token':
+            # The web app: passphrase -> token, sent back as "Authorization: Bearer". The passphrase
+            # itself is not kept by the app.
+            if not (self.cors or self.same_origin()):
+                return self.send(403, '別サイトからの要求は拒否しました。')
+            try:
+                given = json.loads((self.read_body(4096) or b'{}').decode('utf-8')).get('passphrase', '')
+            except (ValueError, AttributeError):
+                return self.send(400, '不正な要求です。')
+            if not self.check_pass(given):
+                return self.json(401, {'error': '合言葉が違います。'})
+            token = make_session(self.config.key)
+            return self.json(200, {'token': token, 'expires': int(token.split('.')[1])})
+        if not self.same_origin():
             return self.send(403, '別サイトからの要求は拒否しました。')
         if path == '/login':
             body = self.read_body(4096)
             fields = urllib.parse.parse_qs((body or b'').decode('utf-8', errors='replace'))
-            given = normalize_pass((fields.get('passphrase') or [''])[0])
-            ip = self.client_address[0]
-            if not hmac.compare_digest(hashlib.sha256(given.encode()).digest(), hashlib.sha256(self.config.passphrase.encode()).digest()):
-                self.failures[ip] = self.failures.get(ip, 0) + 1
-                time.sleep(min(5, self.failures[ip]))  # slows down guessing
+            if not self.check_pass((fields.get('passphrase') or [''])[0]):
                 return self.send(401, login_page('合言葉が違います。'), 'text/html; charset=utf-8')
-            self.failures.pop(ip, None)
             return self.send(303, '', headers={'Location': '/', 'Set-Cookie':
                 f'{COOKIE}={make_session(self.config.key)}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_DAYS * 86400}'})
         if path == '/logout':
@@ -434,15 +700,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.logged_in():
             self.send(401, 'ログインが必要です。')
             return None
-        if self.headers.get('X-LAN-Play') != '1' or not self.same_origin_write():
+        if not self.write_allowed():
             self.send(403, '拒否しました。')
             return None
-        m = re.match(r'^/api/saves/([^/]+)/([^/]+)$', urllib.parse.urlsplit(self.path).path)
-        name = m and urllib.parse.unquote(m.group(2))
-        if not m or m.group(1) not in self.config.games or not SAVE_NAME_RE.match(name):
+        save = self.save_target(urllib.parse.urlsplit(self.path).path)
+        if not save or not save[1]:
             self.send(404, 'ありません。')
             return None
-        return m.group(1), name
+        return save
 
     def do_PUT(self):
         target = self.save_request()
@@ -459,6 +724,71 @@ class Handler(BaseHTTPRequestHandler):
         if target:
             self.saves.remove(*target)
             self.send(204)
+
+
+class CaHandler(BaseHTTPRequestHandler):
+    """Plain http on PORT+1, with https only: the CA certificate for the phone (no key, nothing else)."""
+    server_version = 'lan-play-ca'
+    sys_version = ''
+    config = None
+    tls = None
+    https_port = 0
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write(f'{self.client_address[0]} [ca] {fmt % args}\n')
+
+    def send(self, status, body, ctype, extra=None):
+        body = body.encode('utf-8') if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        if not client_allowed(self.client_address[0]) or not host_allowed(self.headers.get('Host'), self.config.host_names):
+            return self.send(403, '家のネットワークからのみ接続できます。', 'text/plain; charset=utf-8')
+        path = urllib.parse.urlsplit(self.path).path
+        if path in ('/', '/index.html'):
+            return self.send(200, ca_page(self.https_port), 'text/html; charset=utf-8')
+        if path == '/ca.crt':
+            return self.send(200, self.tls.ca_der(), 'application/x-x509-ca-cert',
+                             {'Content-Disposition': 'attachment; filename="gaemboy-lan-ca.cer"'})
+        if path == '/ca.mobileconfig':
+            return self.send(200, self.tls.mobileconfig(), 'application/x-apple-aspen-config',
+                             {'Content-Disposition': 'attachment; filename="gaemboy-lan-ca.mobileconfig"'})
+        return self.send(404, 'ありません。', 'text/plain; charset=utf-8')
+
+
+class LanServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with the TLS handshake in the connection's own thread (a slow or broken
+    client never blocks the others)."""
+    daemon_threads = True
+    ssl_context = None
+
+    def finish_request(self, request, client_address):
+        if not self.ssl_context:
+            return super().finish_request(request, client_address)
+        request.settimeout(30)
+        try:
+            conn = self.ssl_context.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError):
+            return
+        try:
+            self.RequestHandlerClass(conn, client_address, self)
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
 
 
 def lan_addresses():
@@ -491,19 +821,52 @@ def init_config(path):
     print(f'wrote {path}: set "games" (and change "passphrase" if you like), then start the server')
 
 
+def init_tls(config):
+    tls = Tls(config)
+    made = tls.create_ca()
+    tls.ensure_server()
+    ips, dns = tls.wanted()
+    print(f'{"created" if made else "kept"} the CA: {tls.ca_crt}')
+    print(f'server certificate for {", ".join(ips + dns)} (keys stay in {tls.dir}, never commit or share them)')
+    return tls
+
+
+def make_servers(config):
+    Handler.config = config
+    Handler.saves = Saves(config)
+    server = LanServer((config.bind, config.port), Handler)
+    tls = Tls(config)
+    ca_server = None
+    if tls.has_ca():
+        if tls.ensure_server():
+            print('issued a new server certificate')
+        server.ssl_context = tls.context()
+        CaHandler.config, CaHandler.tls, CaHandler.https_port = config, tls, config.port
+        ca_server = LanServer((config.bind, config.port + 1), CaHandler)
+    return server, ca_server
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == 'init':
         return init_config(argv[2] if len(argv) > 2 else DEFAULT_CONFIG)
+    if len(argv) >= 2 and argv[1] == 'init-tls':
+        init_tls(Config(argv[2] if len(argv) > 2 else DEFAULT_CONFIG))
+        return None
     if len(argv) > 2 or (len(argv) == 2 and argv[1] in ('-h', '--help')):
         raise SystemExit(__doc__)
     config = Config(argv[1] if len(argv) == 2 else DEFAULT_CONFIG)
-    Handler.config = config
-    Handler.saves = Saves(config)
-    server = ThreadingHTTPServer((config.bind, config.port), Handler)
+    server, ca_server = make_servers(config)
+    scheme = 'https' if server.ssl_context else 'http'
     print(f'PCで遊ぶ: {len(config.games)} games, saves in {config.save_dir}')
     for a in lan_addresses() or ['<this PC\'s LAN IP>']:
-        print(f'  open http://{a}:{config.port}/ on the phone (same Wi-Fi)')
+        print(f'  address for the app: {scheme}://{a}:{config.port}/')
+        if ca_server:
+            print(f'  certificate for the phone (first time only): http://{a}:{config.port + 1}/')
+    if not ca_server:
+        print('  (http only: run "init-tls" to play inside the app on the phone)')
     print('  stop with Ctrl+C')
+    if ca_server:
+        threading.Thread(target=ca_server.serve_forever, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

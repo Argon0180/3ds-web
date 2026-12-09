@@ -1,9 +1,12 @@
 // Play screen for an RPG Maker MZ game of the private library (rpgmz.html?id=<id>).
 // The game runs in a same-origin iframe whose files come from this device only (offline-sw.js
 // serves rpgmz/<id>/... from Cache Storage). Touch controls are the game's own.
-// LAN mode (rpgmz.html?lan=<id>, served by scripts/lan-play-server.py on a PC of the home network):
-// the game comes from that PC (games/<id>/...) and its saves are kept there; no Service Worker.
+// PC mode (rpgmz.html?pc=<id>): a game of a PC of the home network (scripts/lan-play-server.py),
+// played inside this app: offline-sw.js relays rpgmz-lan/<id>/... to that PC; saves are kept there.
+// LAN mode (rpgmz.html?lan=<id>, this page served by that PC itself): the game comes from that PC
+// (games/<id>/...) and its saves are kept there; no Service Worker.
 import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
+import { fetchLanGames, LAN_ID_RE, loadLanAddress, loadLanToken, OFFLINE_TEXT, syncWorkerConfig } from './gaemboy3ds-lan.js?v=26';
 import { DPAD, initPcPad, KEYBOARD_KEYS, keyLabel } from './gaemboy3ds-rpgmz-pad.js?v=26';
 
 const $ = (id) => document.getElementById(id);
@@ -13,13 +16,13 @@ const menu = $('menu');
 const params = new URLSearchParams(location.search);
 const id = params.get('id') || '';
 const lan = params.get('lan') || '';
-const LAN_ID_RE = /^[a-z0-9_.-]{1,32}$/;
+const pc = params.get('pc') || '';
 const home = lan ? '/' : './';
 const base = new URL('./', location.href).href;
 
 function show(text, html = false) {
   message.hidden = false;
-  if (html) message.innerHTML = text; else message.textContent = text;
+  if (html) message.innerHTML = `<div>${text}</div>`; else message.textContent = text;
 }
 
 async function controlled() {
@@ -88,7 +91,43 @@ async function mainLan() {
   hint();
 }
 
+async function mainPc() {
+  if (!LAN_ID_RE.test(pc)) { show('ゲームが指定されていません。<a href="./">ホームへ戻る</a>', true); return; }
+  $('import-box').hidden = true;
+  $('save-note').textContent = 'セーブはPC側（このゲーム専用のフォルダー）に保存されます。PCのサーバーにつながらないときはセーブ・ロードできません。';
+  if (!(await controlled())) {
+    show('このブラウザーではオフライン用の仕組み（Service Worker）が使えないため起動できません。<a href="./">ホームへ戻る</a>', true);
+    return;
+  }
+  const address = loadLanAddress();
+  const token = address && loadLanToken(address);
+  if (!token) {
+    show('PCのサーバーに接続していません。ホームのPCタブの「設定」から接続してください。<br><a href="./">ホームへ戻る</a>', true);
+    return;
+  }
+  show('PCに接続しています…');
+  const result = await fetchLanGames(address, token.token);
+  if (result.status !== 'ok') {
+    show(`${result.status === 'login' ? '合言葉の有効期限が切れました。ホームのPCタブの「設定」から接続し直してください。' : OFFLINE_TEXT}`
+      + '<br><button id="retry" type="button">もう一度</button> <a href="./">ホームへ戻る</a>', true);
+    $('retry').onclick = () => location.reload();
+    return;
+  }
+  const game = result.games.find((g) => g.id === pc);
+  if (!game) { show('このゲームはPCの設定にありません。<a href="./">ホームへ戻る</a>', true); return; }
+  await syncWorkerConfig(token);
+  document.title = game.title;
+  $('menu-title').textContent = game.title;
+  frame.src = `rpgmz-lan/${encodeURIComponent(pc)}/index.html`;
+  frame.hidden = false;
+  frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
+  $('menu-btn').hidden = false;
+  startPad();
+  hint();
+}
+
 async function main() {
+  if (pc) return mainPc();
   if (lan) return mainLan();
   if (!ID_RE.test(id)) { show('ゲームが指定されていません。<a href="./">ホームへ戻る</a>', true); return; }
   if (!(await controlled())) {

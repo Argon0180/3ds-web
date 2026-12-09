@@ -6,7 +6,7 @@
 // Session expired (30 days) without logging out: downloaded games stay playable offline, new
 // downloads need a new login.
 import { readyInfo, removeCaches } from './gaemboy3ds-rpgmz.js?v=26';
-import { initLanPlay } from './gaemboy3ds-lan.js?v=26';
+import { createLan } from './gaemboy3ds-lan.js?v=26';
 import { countByPlatform, EMPTY_TEXT, loadPlatform, PLATFORM_LABELS, platformOf, PLATFORMS, savePlatform } from './gaemboy3ds-platform.js?v=26';
 
 const DIR = 'gb3ds-cloud-library';
@@ -34,7 +34,6 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     tabs: $('platform-tabs'), view: $('selection-view') };
   const state = { online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '',
     platform: loadPlatform() };
-  initLanPlay();
   if (!navigator.storage?.getDirectory) {
     ui.section.hidden = false;
     ui.status.textContent = 'このブラウザーは端末内のファイル保存（OPFS）に対応していないため、非公開ライブラリを使えません。';
@@ -42,6 +41,11 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     ui.title.hidden = true;
     return;
   }
+
+  // PC games of the home network (gaemboy3ds-lan.js): listed in the PC tab, played from the PC.
+  // The first check runs after this function has set everything up (render needs it).
+  const lan = createLan({ onChange: () => render() });
+  const lanGames = () => (lan.state.status === 'ok' ? lan.state.games : []);
 
   const status = (text, bad = false) => { ui.status.textContent = text; ui.status.className = bad ? 'bad' : ''; };
   const size = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(0)} MB`);
@@ -110,11 +114,28 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     const items = new Map();
     for (const item of state.remote) items.set(item.id, { ...item, remote: true });
     for (const [id, local] of state.local) items.set(id, { ...local, ...(items.get(id) || {}), local });
-    if (ui.head) ui.head.hidden = !items.size; else ui.title.hidden = !items.size;
-    renderTabs(items);
+    // PC games of the library are for playing away from home: not yet downloaded ones are listed
+    // in the "…" sheet ("ダウンロード（外出先用）"), not in the PC tab (it shows the PC's own games).
+    const awayOnly = (item) => item.kind === 'rpgmz' && !item.local && state.downloading !== item.id;
+    const shown = new Map([...items].filter(([, item]) => !awayOnly(item)));
+    if (ui.head) ui.head.hidden = !items.size && !lanGames().length; else ui.title.hidden = !items.size;
+    renderTabs(shown, lanGames().length);
     const order = (item) => { const i = THEMES.findIndex(([re]) => re.test(item.title || '')); return i < 0 ? THEMES.length : i; };
     for (const item of [...items.values()].sort((a, b) => order(a) - order(b))) {
       const { local, pct, busy, chip } = info(item);
+      if (awayOnly(item)) {
+        if (ui.manage && item.remote && state.loggedIn) {
+          const row = el('li');
+          const label = el('span', '', item.title);
+          label.append(el('small', '', `外出先用 · ${size(item.size)}（家ではPCタブの「遊ぶ（PCから）」）`));
+          const get = button('ダウンロード（外出先用）', () => download(item));
+          get.setAttribute('data-close-sheet', '');
+          get.disabled = !!state.downloading;
+          row.append(label, get);
+          ui.manage.append(row);
+        }
+        continue;
+      }
       const li = el('li', 'game-card');
       // Cards of the other tab stay in the list, hidden, so a running download keeps its progress row.
       li.hidden = !!ui.tabs && platformOf(item) !== state.platform;
@@ -143,6 +164,17 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
         ui.manage.append(row);
       }
     }
+    for (const game of lanGames()) {
+      const li = el('li', 'game-card');
+      li.hidden = !!ui.tabs && state.platform !== 'pc';
+      li.title = game.title;
+      const chipEl = el('span', 'chip lan', 'PC · 同じWi-Fi');
+      li.append(thumb(game), el('div', 'game-name', themeOf(game.title).short), chipEl);
+      const actions = el('div', 'card-actions');
+      actions.append(button('遊ぶ（PCから）', () => { location.href = `./rpgmz.html?pc=${encodeURIComponent(game.id)}`; }, false));
+      li.append(actions);
+      ui.list.append(li);
+    }
     // "最近プレイ": the game started last on this device, if its copy is still complete.
     let last = null;
     try { last = localStorage.getItem(LAST_KEY); } catch { /* storage unavailable */ }
@@ -160,9 +192,10 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
   }
 
   // "3DS | PC" switch: same filter for downloaded and not yet downloaded games; empty side says so.
-  function renderTabs(items) {
+  function renderTabs(items, lanCount = 0) {
     if (!ui.tabs) return;
     const counts = countByPlatform(items.values());
+    counts.pc += lanCount;
     for (const b of ui.tabs.querySelectorAll('[data-platform]')) {
       const on = b.dataset.platform === state.platform;
       b.setAttribute('aria-selected', String(on));
@@ -172,7 +205,7 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     }
     ui.view?.setAttribute('data-platform', state.platform);
     ui.empty.textContent = EMPTY_TEXT[state.platform];
-    ui.empty.hidden = !items.size || counts[state.platform] > 0;
+    ui.empty.hidden = (!items.size && !lanCount) || counts[state.platform] > 0;
   }
   function choose(platform, focus = false) {
     if (!PLATFORMS.includes(platform) || platform === state.platform) return;

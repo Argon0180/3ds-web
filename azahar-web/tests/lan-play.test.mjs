@@ -1,13 +1,18 @@
 // "PCで遊ぶ（同じWi-Fi）": the PC server (scripts/lan-play-server.py, driven by lan-play-check.py with
-// simulated peer addresses) and the address button of the home screen (web/gaemboy3ds-lan.js).
+// simulated peer addresses), the home screen part (web/gaemboy3ds-lan.js) and the relay of
+// rpgmz-lan/<id>/… in the app's Service Worker (web/offline-sw.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { LAN_KEY, loadLanAddress, normalizeLanAddress, saveLanAddress } from '../web/gaemboy3ds-lan.js';
+import {
+  certPageOf, fetchLanGames, LAN_KEY, LAN_TOKEN_KEY, loadLanAddress, loadLanToken, normalizeLanAddress, requestLanToken,
+  saveLanAddress, saveLanToken,
+} from '../web/gaemboy3ds-lan.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PY = process.platform === 'win32' ? 'python' : 'python3';
@@ -18,7 +23,7 @@ function run() {
   if (result) return result;
   const work = mkdtempSync(path.join(tmpdir(), 'lan-play-'));
   try {
-    const r = spawnSync(PY, ['-X', 'utf8', path.join(HERE, 'lan-play-check.py'), work], { encoding: 'utf8' });
+    const r = spawnSync(PY, ['-X', 'utf8', path.join(HERE, 'lan-play-check.py'), work], { encoding: 'utf8', timeout: 120000 });
     assert.equal(r.status, 0, r.stderr);
     result = JSON.parse(r.stdout);
     return result;
@@ -27,6 +32,10 @@ function run() {
   }
 }
 const py = { skip: !hasPython && 'python missing' };
+const memory = () => {
+  const store = new Map();
+  return { store, getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+};
 
 test('server answers home-network and loopback peers only; forwarding headers and foreign Host names do not help', py, () => {
   const r = run();
@@ -36,6 +45,7 @@ test('server answers home-network and loopback peers only; forwarding headers an
   assert.equal(r.mapped_public_peer, 403);
   assert.equal(r.public_peer_with_cookie, 403);
   assert.equal(r.save_put_public_peer, 403);
+  assert.equal(r.preflight_public_peer, 403);
   assert.equal(r.private_peer, 200);
   assert.equal(r.loopback_peer, 200);
   assert.equal(r.rebind_host, 403);
@@ -59,7 +69,11 @@ test('server gives the browser part of the game only: no runtime, save/, logs or
   assert.equal(r.index_has_shim, true);
   assert.equal(r.asset, 200);
   assert.equal(r.app_page, 200);
-  for (const [name, status] of Object.entries(r.blocked)) assert.equal(status, 404, name);
+  assert.equal(r.app_lan_module, 200);
+  assert.deepEqual(r.range, [206, '2345', 'bytes 2-5/10']);
+  assert.equal(r.range_bad, 416);
+  for (const [name, status] of Object.entries(r.blocked)) assert.ok([400, 404].includes(status), `${name}: ${status}`);
+  assert.equal(r.bearer_runtime, 404);
 });
 
 test('saves go to the dedicated folder; the game\'s save/ is copied once and never changed', py, () => {
@@ -74,25 +88,153 @@ test('saves go to the dedicated folder; the game\'s save/ is copied once and nev
   assert.equal(r.save_delete, 204);
   assert.deepEqual(r.save_list_after, ['file1', 'global']);
   assert.equal(r.save_read_after, 'NEW-1');
-  assert.deepEqual(r.save_dir_files, ['.imported', 'file1.rmmzsave', 'file1.rmmzsave.bak', 'file2.rmmzsave.removed', 'global.rmmzsave']);
+  assert.deepEqual(r.save_dir_files, ['.imported', 'file1.rmmzsave', 'file1.rmmzsave.bak', 'file2.rmmzsave.removed', 'file5.rmmzsave', 'global.rmmzsave']);
   assert.equal(r.original_save_unchanged, true);
 });
 
-test('home button accepts home-network addresses only and remembers them on the device', () => {
-  assert.equal(normalizeLanAddress('192.168.1.10'), 'http://192.168.1.10:8765/');
-  assert.equal(normalizeLanAddress(' 192.168.1.10:9000 '), 'http://192.168.1.10:9000/');
+test('the web app: CORS for its own origins only, a token from the passphrase, no cookies', py, () => {
+  const r = run();
+  assert.deepEqual(r.preflight_app, [204, 'https://3ds-web.pocket-lab.workers.dev', true, 'true']);
+  assert.deepEqual(r.preflight_dev, [204, 'http://localhost:8791']);
+  assert.deepEqual(r.preflight_other, [403, null]);
+  assert.equal(r.preflight_lookalike, 403);
+  assert.equal(r.token_bad, 401);
+  assert.equal(r.token_other_site, 403);
+  assert.deepEqual(r.token, [200, 'https://3ds-web.pocket-lab.workers.dev', true, false]);
+  assert.deepEqual(r.bearer_games, [200, 'https://3ds-web.pocket-lab.workers.dev', 'cross-origin']);
+  assert.equal(r.bearer_bad, 401);
+  assert.equal(r.bearer_other_site_no_cors, null, 'other sites get no CORS header even with a token');
+  assert.equal(r.bearer_index, 200);
+  assert.equal(r.bearer_save_put, 204);
+  assert.equal(r.bearer_save_read, 'APP-5');
+  assert.equal(r.bearer_save_put_other_site, 403);
+});
+
+test('https: a CA limited to home addresses, a server certificate iOS accepts, the CA (never a key) on http', py, (t) => {
+  const r = run();
+  if (!r.tls) { t.skip('openssl missing'); return; }
+  assert.equal(r.tls.reissue_needed, false);
+  assert.ok(r.tls.days <= 825 && r.tls.days >= 390, `server certificate days ${r.tls.days}`);
+  assert.equal(r.tls.ips_have_loopback, true);
+  assert.deepEqual(r.tls.dns, ['localhost', 'my-pc.local']);
+  assert.equal(r.tls.https_ip, 200);
+  assert.equal(r.tls.https_localhost, 200);
+  assert.match(r.tls.https_outside_constraints, /permitted subtree violation/, 'a certificate for other names is refused by the CA limits');
+  assert.deepEqual(r.tls.ca_crt, [200, true, 'application/x-x509-ca-cert']);
+  assert.deepEqual(r.tls.ca_mobileconfig, [200, true, false, 'application/x-apple-aspen-config']);
+  assert.equal(r.tls.ca_page, 200);
+  for (const [p, status] of Object.entries(r.tls.ca_blocked)) assert.equal(status, 404, p);
+  assert.equal(r.tls.ca_rebind, 403);
+});
+
+test('home: addresses of the home network only, https unless http is written; token kept per server, passphrase never', () => {
+  assert.equal(normalizeLanAddress('192.168.1.10'), 'https://192.168.1.10:8765/');
+  assert.equal(normalizeLanAddress(' 192.168.1.10:9000 '), 'https://192.168.1.10:9000/');
   assert.equal(normalizeLanAddress('http://10.0.0.2:8765/games'), 'http://10.0.0.2:8765/');
-  assert.equal(normalizeLanAddress('172.20.1.1'), 'http://172.20.1.1:8765/');
-  assert.equal(normalizeLanAddress('My-PC.local:8765'), 'http://my-pc.local:8765/');
-  for (const bad of ['', 'example.com', '8.8.8.8', '172.32.0.1', '192.169.0.1', 'https://192.168.1.10', 'http://u:p@192.168.1.10', 'javascript:alert(1)', '999.168.1.1']) {
+  assert.equal(normalizeLanAddress('172.20.1.1'), 'https://172.20.1.1:8765/');
+  assert.equal(normalizeLanAddress('My-PC.local:8765'), 'https://my-pc.local:8765/');
+  for (const bad of ['', 'example.com', '8.8.8.8', '172.32.0.1', '192.169.0.1', 'https://u:p@192.168.1.10', 'javascript:alert(1)', '999.168.1.1', 'ftp://192.168.1.1']) {
     assert.equal(normalizeLanAddress(bad), null, bad);
   }
+  assert.equal(certPageOf('https://192.168.1.10:8765/'), 'http://192.168.1.10:8766/');
+  const storage = memory();
+  saveLanAddress('https://192.168.1.10:8765/', storage);
+  assert.equal(loadLanAddress(storage), 'https://192.168.1.10:8765/');
+  storage.setItem(LAN_KEY, 'https://evil.example.com/');
+  assert.equal(loadLanAddress(storage), null);
+  const now = Date.UTC(2026, 11, 10);
+  const token = { base: 'https://192.168.1.10:8765/', token: 'v1.1900000000.abc_DEF-1', expires: 1900000000 };
+  saveLanToken({ ...token, passphrase: 'SECRET' }, storage);
+  assert.doesNotMatch(storage.getItem(LAN_TOKEN_KEY), /SECRET|passphrase/);
+  assert.deepEqual(loadLanToken(token.base, storage, now), token);
+  assert.equal(loadLanToken('https://192.168.1.11:8765/', storage, now), null, 'another server');
+  assert.equal(loadLanToken(token.base, storage, 1900000001 * 1000), null, 'expired');
+  storage.setItem(LAN_TOKEN_KEY, '{broken');
+  assert.equal(loadLanToken(token.base, storage, now), null);
+  saveLanToken(null, storage);
+  assert.equal(storage.getItem(LAN_TOKEN_KEY), null);
+});
+
+test('home: the PC\'s game list and the token request, and what the user sees when the PC cannot be reached', async () => {
+  const calls = [];
+  const ok = async (url, init) => { calls.push([String(url), init]); return Response.json([{ id: 'tsuma', title: '題名' }, { id: 'BAD ID', title: 'x' }]); };
+  assert.deepEqual(await fetchLanGames('https://192.168.1.10:8765/', 'v1.1.a', ok), { status: 'ok', games: [{ id: 'tsuma', title: '題名' }] });
+  assert.equal(calls[0][0], 'https://192.168.1.10:8765/api/games');
+  assert.equal(calls[0][1].headers.Authorization, 'Bearer v1.1.a');
+  assert.deepEqual(await fetchLanGames('https://x/', 't', async () => new Response('', { status: 401 })), { status: 'login' });
+  assert.deepEqual(await fetchLanGames('https://x/', 't', async () => { throw new TypeError('Failed to fetch'); }), { status: 'offline' });
+  const posted = [];
+  const tokenOk = async (url, init) => { posted.push([String(url), init]); return Response.json({ token: 'v1.2.b', expires: 2 }); };
+  assert.deepEqual(await requestLanToken('https://192.168.1.10:8765/', 'PASS', tokenOk), { status: 'ok', token: 'v1.2.b', expires: 2 });
+  assert.equal(posted[0][0], 'https://192.168.1.10:8765/api/token');
+  assert.equal(posted[0][1].method, 'POST');
+  assert.deepEqual(JSON.parse(posted[0][1].body), { passphrase: 'PASS' });
+  assert.deepEqual(await requestLanToken('https://x/', 'no', async () => new Response('', { status: 401 })), { status: 'bad' });
+  assert.deepEqual(await requestLanToken('https://x/', 'no', async () => { throw new TypeError('x'); }), { status: 'offline' });
+});
+
+// The app's Service Worker, run in a VM with fake caches and network.
+function worker({ config, network }) {
+  const handlers = {};
   const store = new Map();
-  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
-  assert.equal(loadLanAddress(storage), null);
-  saveLanAddress('http://192.168.1.10:8765/', storage);
-  assert.equal(store.get(LAN_KEY), 'http://192.168.1.10:8765/');
-  assert.equal(loadLanAddress(storage), 'http://192.168.1.10:8765/');
-  store.set(LAN_KEY, 'https://evil.example.com/');
-  assert.equal(loadLanAddress(storage), null);
+  if (config) store.set('https://app.test/__lan-config', JSON.stringify(config));
+  const caches = {
+    open: async (name) => ({
+      match: async (url) => (name === 'gb3ds-lan' && store.has(String(url)) ? new Response(store.get(String(url))) : undefined),
+      put: async () => {}, delete: async () => {},
+    }),
+    match: async () => undefined, has: async () => false, keys: async () => [], delete: async () => true,
+  };
+  const self = { location: { href: 'https://app.test/offline-sw.js' }, addEventListener: (t, fn) => { handlers[t] = fn; },
+    clients: { claim: async () => {}, matchAll: async () => [] }, skipWaiting: async () => {} };
+  const code = readFileSync(new URL('../web/offline-sw.js', import.meta.url), 'utf8').replace('__BUILD_VERSION__', 'test');
+  vm.runInNewContext(code, { URL, Headers, Response, Request, console, self, caches, fetch: network });
+  return async (url, init = {}) => {
+    let promise = null;
+    const request = new Request(url, init);
+    handlers.fetch({ request, clientId: '', resultingClientId: '', respondWith: (p) => { promise = p; }, waitUntil: () => {} });
+    return promise ? await promise : null;
+  };
+}
+
+test('Service Worker relays rpgmz-lan/<id>/… to the PC with the token; saves go there too; nothing else leaves', async () => {
+  const seen = [];
+  const network = async (url, init) => {
+    seen.push({ url: String(url), method: init.method, auth: init.headers.get('authorization'), range: init.headers.get('range'),
+      lan: init.headers.get('x-lan-play'), body: init.body ? Buffer.from(init.body).toString() : null, mode: init.mode, credentials: init.credentials });
+    if (String(url).endsWith('/__lan/saves/file1') && init.method === 'PUT') return new Response(null, { status: 204 });
+    return new Response('DATA', { status: String(url).includes('beep') ? 206 : 200,
+      headers: { 'Content-Type': 'audio/ogg', 'Content-Range': 'bytes 0-3/10', 'Set-Cookie': 'x=1', 'Access-Control-Allow-Origin': 'https://app.test' } });
+  };
+  const fetchSw = worker({ config: { base: 'https://192.168.1.10:8765/', token: 'v1.9.tok' }, network });
+  const res = await fetchSw('https://app.test/rpgmz-lan/tsuma/audio/se/%E9%9F%B3%20beep.ogg?x=1', { headers: { Range: 'bytes=0-3' } });
+  assert.equal(res.status, 206);
+  assert.equal(await res.text(), 'DATA');
+  assert.equal(res.headers.get('content-range'), 'bytes 0-3/10');
+  assert.equal(res.headers.get('cross-origin-embedder-policy'), 'require-corp');
+  assert.equal(res.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.equal(res.headers.get('set-cookie'), null);
+  assert.deepEqual(seen[0], { url: 'https://192.168.1.10:8765/games/tsuma/audio/se/%E9%9F%B3%20beep.ogg?x=1', method: 'GET',
+    auth: 'Bearer v1.9.tok', range: 'bytes=0-3', lan: null, body: null, mode: 'cors', credentials: 'omit' });
+  const put = await fetchSw('https://app.test/rpgmz-lan/tsuma/__lan/saves/file1', { method: 'PUT', body: 'SAVE', headers: { 'X-LAN-Play': '1' } });
+  assert.equal(put.status, 204);
+  assert.deepEqual([seen[1].url, seen[1].method, seen[1].body, seen[1].lan], ['https://192.168.1.10:8765/games/tsuma/__lan/saves/file1', 'PUT', 'SAVE', '1']);
+  // Not relayed: other paths, bad ids, other origins, POST.
+  for (const [url, init] of [['https://app.test/rpgmz-lan/BAD/index.html'], ['https://app.test/rpgmz-lan/tsuma'],
+    ['https://other.test/rpgmz-lan/tsuma/index.html'], ['https://app.test/rpgmz-lan/tsuma/index.html', { method: 'POST', body: 'x' }]]) {
+    const before = seen.length;
+    await fetchSw(url, init).catch(() => null);
+    assert.equal(seen.filter((s) => s.url.includes('192.168.1.10')).length, before, url);
+  }
+});
+
+test('Service Worker without a PC connection, or with the PC away: a message, no navigation', async () => {
+  const none = worker({ config: null, network: async () => assert.fail('no request without a connection') });
+  const res = await none('https://app.test/rpgmz-lan/tsuma/index.html', { mode: 'same-origin' });
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /PCのサーバーの設定がありません/);
+  const away = worker({ config: { base: 'https://192.168.1.10:8765/', token: 't' }, network: async () => { throw new TypeError('Failed to fetch'); } });
+  const page = await away('https://app.test/rpgmz-lan/tsuma/index.html');
+  assert.equal(page.status, 502);
+  assert.match(await page.text(), /PCのサーバーにつながりません/);
 });

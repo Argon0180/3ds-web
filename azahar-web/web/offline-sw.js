@@ -37,6 +37,63 @@ async function rpgmzResponse(id, rest) {
   });
 }
 
+// RPG Maker MZ games on a PC of the home network (scripts/lan-play-server.py, "PCで遊ぶ"):
+// rpgmz-lan/<id>/<path> is relayed to <server>/games/<id>/<path> with the token the page stored in
+// the cache gb3ds-lan (written by gaemboy3ds-lan.js; this worker cannot read localStorage). Nothing
+// is cached here; saves (…/__lan/saves/…) go to the PC as PUT/DELETE.
+const RPGMZ_LAN = /^rpgmz-lan\/([a-z0-9_.-]{1,32})\/(.+)$/;
+const LAN_CACHE = 'gb3ds-lan';
+const LAN_CONFIG = new URL('__lan-config', base);
+const LAN_HEADERS = ['range', 'content-type', 'x-lan-play'];
+const LAN_KEEP = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag'];
+
+async function lanConfig() {
+  try {
+    const hit = await (await caches.open(LAN_CACHE)).match(LAN_CONFIG);
+    const config = hit && await hit.json();
+    return config?.base && config?.token ? config : null;
+  } catch { return null; }
+}
+
+function lanError(status, rest, text) {
+  const page = rest.toLowerCase() === 'index.html';
+  return new Response(page ? `<!doctype html><meta charset="utf-8"><p style="color:#ccc;font:16px sans-serif">${text}</p>` : text, {
+    status,
+    headers: { 'Content-Type': page ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
+      'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' },
+  });
+}
+
+async function lanResponse(request, id, rest, search) {
+  const config = await lanConfig();
+  if (!config) return lanError(503, rest, 'PCのサーバーの設定がありません。ホームのPCタブで接続し直してください。');
+  const target = new URL(`games/${id}/${rest}${search}`, config.base);
+  const headers = new Headers({ Authorization: `Bearer ${config.token}` });
+  for (const name of LAN_HEADERS) {
+    const value = request.headers?.get(name);
+    if (value) headers.set(name, value);
+  }
+  const save = rest.startsWith('__lan/');
+  let res;
+  try {
+    res = await fetch(target, {
+      method: request.method, headers, mode: 'cors', credentials: 'omit', redirect: 'error',
+      cache: save ? 'no-store' : 'default',
+      body: request.method === 'PUT' || request.method === 'POST' ? await request.arrayBuffer() : undefined,
+    });
+  } catch {
+    return lanError(502, rest, 'PCのサーバーにつながりません（同じWi-Fiか、サーバーが起動しているか確認してください）。');
+  }
+  const out = new Headers({ 'Cache-Control': 'no-store', 'Cross-Origin-Embedder-Policy': 'require-corp',
+    'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff' });
+  for (const name of LAN_KEEP) {
+    const value = res.headers.get(name);
+    if (value) out.set(name, value);
+  }
+  if (res.status === 204 || res.status === 304) return new Response(null, { status: res.status, headers: out });
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+}
+
 function isolated(response) {
   const headers = new Headers(response.headers);
   headers.set('Cross-Origin-Opener-Policy', 'same-origin');
@@ -117,6 +174,12 @@ self.addEventListener('fetch', (event) => {
     RPGMZ.exec(url.pathname.slice(base.pathname.length));
   if (game && (event.request.method === 'GET' || event.request.method === 'HEAD')) {
     event.respondWith(rpgmzResponse(game[1], game[2]));
+    return;
+  }
+  const lan = url.origin === base.origin && url.pathname.startsWith(base.pathname) &&
+    RPGMZ_LAN.exec(url.pathname.slice(base.pathname.length));
+  if (lan && ['GET', 'HEAD', 'PUT', 'DELETE'].includes(event.request.method)) {
+    event.respondWith(lanResponse(event.request, lan[1], lan[2], url.search));
     return;
   }
   if (event.request.method !== 'GET' || url.origin !== base.origin || url.pathname.includes('/api/') ||
