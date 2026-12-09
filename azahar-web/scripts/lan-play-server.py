@@ -772,6 +772,9 @@ class LanServer(ThreadingHTTPServer):
     """ThreadingHTTPServer with the TLS handshake in the connection's own thread (a slow or broken
     client never blocks the others)."""
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets a second server take a port that is already in use (both listen,
+    # requests go to either): start fails instead ("port in use").
+    allow_reuse_address = os.name != 'nt'
     ssl_context = None
 
     def finish_request(self, request, client_address):
