@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, FACE_KEYS, WIDE_KEYS, inHomeBar, shiftInside, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
+  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, FACE_KEYS, WIDE_KEYS, DEFAULT_OPTIONS, normalizeOptions, optionsOf, inHomeBar, shiftInside, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
 } from '../web/gaemboy3ds-layout.js';
 
 const memory = () => {
@@ -11,7 +11,7 @@ const memory = () => {
 
 test('every play-screen control can be adjusted, A・B・X・Y as one group', () => {
   assert.deepEqual(ITEMS.map(([k]) => k).sort(),
-    ['L', 'R', 'ZL', 'ZR', 'back', 'cstick', 'dpad', 'face', 'lstick', 'menu', 'select', 'start'].sort());
+    ['L', 'R', 'ZL', 'ZR', 'back', 'cstick', 'dpad', 'face', 'lstick', 'menu', 'padToggle', 'select', 'start'].sort());
   assert.deepEqual(FACE_KEYS, ['A', 'B', 'X', 'Y']);
 });
 
@@ -155,4 +155,30 @@ test('the play screen gives the screens the spare px and keeps their 5:6 ratio',
   assert.match(css, /margin-left: calc\(var\(--safe-left\) - max\(8px, var\(--safe-left\)\)\)/);
   assert.match(css, /width: min\(100cqw, calc\(100cqh \* 5 \/ 6\)\); aspect-ratio: 5 \/ 6;/);
   assert.match(css, /--play-top: calc\(var\(--safe-top\) \+ 12px\)/);
+});
+
+test('options: right slide pad shown and D-pad / pad separate by default; old data gets the defaults', () => {
+  assert.deepEqual({ ...DEFAULT_OPTIONS }, { cstick: true, combine: false, pad: 'dpad' });
+  assert.deepEqual(optionsOf(normalizeLayout({ items: { dpad: { x: 0, y: 0.1, s: 1 } } })), DEFAULT_OPTIONS);
+  assert.deepEqual(normalizeOptions({ cstick: 'no', combine: 1, pad: 'up' }), DEFAULT_OPTIONS);
+  // Defaults are not stored, so existing saves stay exactly as they were.
+  assert.deepEqual(normalizeLayout({ options: { cstick: true, combine: false, pad: 'dpad' }, items: {} }), { version: 1, items: {} });
+});
+
+test('options are saved in the same key, listed in the copied JSON and cleared by a reset', () => {
+  const store = memory();
+  const layout = normalizeLayout({ options: { cstick: false, combine: true, pad: 'stick' }, items: {} });
+  assert.deepEqual(layout.options, { cstick: false, combine: true, pad: 'stick' });
+  assert.ok(saveLayout(layout, store));
+  assert.deepEqual(optionsOf(loadLayout(store)), { cstick: false, combine: true, pad: 'stick' });
+  // Only the remembered choice differs: just that is stored.
+  assert.ok(saveLayout(normalizeLayout({ options: { pad: 'stick' }, items: {} }), store));
+  assert.deepEqual(JSON.parse(store.getItem(LAYOUT_KEY)), { version: 1, items: {}, options: { pad: 'stick' } });
+  const shared = JSON.parse(serializeLayout(normalizeLayout(null), { w: 1, h: 1 }));
+  assert.deepEqual(shared.options, { cstick: true, combine: false, pad: 'dpad' });
+  assert.deepEqual(JSON.parse(serializeLayout(layout, { w: 1, h: 1 })).options, layout.options);
+  assert.equal(shared.items.padToggle.s, 1);
+  // 元に戻す: the default layout, options included, removes the key.
+  assert.ok(saveLayout(normalizeLayout(null), store));
+  assert.equal(store.getItem(LAYOUT_KEY), null);
 });

@@ -98,6 +98,7 @@
     <div class="control-deck">
       <div class="stick" data-stick="left" data-adjust="lstick" role="group" aria-label="スライドパッド：ドラッグして操作"><span class="stick-knob"></span></div>
       <div class="stick cstick" data-stick="right" data-adjust="cstick" role="group" aria-label="Cスティック：ドラッグして操作"><span class="stick-knob"></span></div>
+      <button type="button" id="pad-toggle" data-adjust="padToggle" aria-label="十字キーとスライドパッドを切り替え"><span data-pad="dpad" class="on">十字</span><span aria-hidden="true">⇄</span><span data-pad="stick">パッド</span></button>
       <div class="button-cross dpad" data-adjust="dpad" role="group" aria-label="十字キー">
         <button type="button" class="north" data-button="4" aria-label="上">↑</button>
         <button type="button" class="west" data-button="6" aria-label="左">←</button>
@@ -139,6 +140,10 @@
     <button type="button" class="alt le-step" data-nudge="y-1" aria-label="上へ1px">−</button>
     <input id="le-y" type="number" step="1" disabled>
     <button type="button" class="alt le-step" data-nudge="y1" aria-label="下へ1px">＋</button>
+  </div>
+  <div class="le-opts">
+    <label><input id="le-cstick" type="checkbox" checked> 右スライドパッドを表示</label>
+    <label><input id="le-combine" type="checkbox"> 十字キーとスライドパッドをまとめる（切り替えボタンを表示）</label>
   </div>
   <p id="le-warning" role="alert" hidden></p>
   <p id="le-hint" role="status" hidden>ホームバーの近くでは、上に滑らせるとホームに戻ることがあります。</p>

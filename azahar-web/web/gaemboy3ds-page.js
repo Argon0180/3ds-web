@@ -48,6 +48,17 @@ const touchControls = mergeTouchControls(bindTouchControls($('touch-controls')),
 const layoutEditor = initLayoutEditor({
   onEnter: () => { resetInput(); refreshFeatureControls(); },
   onExit: () => { resetInput(); refreshFeatureControls(); canvas.focus({ preventScroll: true }); },
+  onOptions: () => resetInput(),
+});
+// 十字 ⇄ パッド (shown only when the D-pad and the left slide pad are combined): switches what the
+// D-pad's place shows. Whatever direction or tilt was held there is released first, so nothing
+// stays pressed; other buttons held by other fingers are kept.
+$('pad-toggle').addEventListener('pointerdown', (e) => {
+  if (layoutEditor.active || $('touch-controls').disabled) return;
+  e.preventDefault();
+  const deck = $('touch-controls');
+  touchControls.releaseWithin(deck.querySelector('.dpad'), deck.querySelector('[data-stick="left"]'));
+  layoutEditor.togglePad();
 });
 function setTouchDisabled(disabled) {
   $('touch-controls').disabled = $('shoulder-controls').disabled = disabled;

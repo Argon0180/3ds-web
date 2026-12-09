@@ -10,6 +10,10 @@
 //   x, y: offset from the default position (fraction of the play area), s: size factor (1 = default).
 //   face: A・B・X・Y move and resize as one group (like the D-pad).
 //   safeTop / safeBottom: the device's safe areas in px when the value was copied (for reference).
+//   options: { cstick, combine, pad } — show the right slide pad (C stick); put the D-pad and the
+//   left slide pad in one place (the D-pad's) with a button that switches between them; which of
+//   the two is shown ('dpad' | 'stick', remembered). Stored only when not the defaults
+//   { cstick: true, combine: false, pad: 'dpad' }; the copied JSON always lists them.
 // The space above the toolbar is fixed (safe area + 12 px, see --play-top in the CSS); an older
 // "topGap" in stored data is ignored, and older separate A/B/X/Y offsets become the group's.
 export const LAYOUT_KEY = 'gb3ds-touch-layout-v1';
@@ -18,7 +22,9 @@ export const ITEMS = [
   ['L', 'L'], ['ZL', 'ZL'], ['R', 'R'], ['ZR', 'ZR'],
   ['lstick', 'スライドパッド'], ['cstick', 'Cスティック'], ['dpad', '十字キー'],
   ['select', 'セレクト'], ['start', 'スタート'], ['face', 'A・B・X・Y'],
+  ['padToggle', '切り替えボタン（十字⇄パッド）'],
 ];
+export const DEFAULT_OPTIONS = Object.freeze({ cstick: true, combine: false, pad: 'dpad' });
 export const FACE_KEYS = ['A', 'B', 'X', 'Y'];
 export const ITEM_NAMES = Object.fromEntries(ITEMS);
 export const SCALE_MIN = 0.6;
@@ -53,10 +59,23 @@ export function normalizeLayout(input) {
     const s = Math.max(SCALE_MIN, Math.min(SCALE_MAX, finite(Number(v.s), 1)));
     if (x || y || s !== 1) items[key] = { x: round(x), y: round(y), s: round(s) };
   }
-  return { version: 1, items };
+  const options = normalizeOptions(data && typeof data === 'object' ? data.options : null);
+  const changed = Object.keys(DEFAULT_OPTIONS).filter((k) => options[k] !== DEFAULT_OPTIONS[k]);
+  return changed.length ? { version: 1, items, options: Object.fromEntries(changed.map((k) => [k, options[k]])) } : { version: 1, items };
 }
 
-const isEmpty = (layout) => !Object.keys(layout.items).length;
+// Older data has no options: the defaults fill in.
+export function normalizeOptions(input) {
+  const o = input && typeof input === 'object' ? input : {};
+  return {
+    cstick: typeof o.cstick === 'boolean' ? o.cstick : DEFAULT_OPTIONS.cstick,
+    combine: typeof o.combine === 'boolean' ? o.combine : DEFAULT_OPTIONS.combine,
+    pad: o.pad === 'stick' ? 'stick' : 'dpad',
+  };
+}
+export const optionsOf = (layout) => normalizeOptions(layout.options);
+
+const isEmpty = (layout) => !Object.keys(layout.items).length && !layout.options;
 
 // extra: { safeTop, safeBottom } in px on this screen (for reference).
 export function serializeLayout(layout, viewport, extra = {}) {
@@ -68,7 +87,7 @@ export function serializeLayout(layout, viewport, extra = {}) {
   const px = (v) => (Number.isFinite(v) ? Math.round(v) : undefined);
   return JSON.stringify({ version: 1, basis: 'game-view',
     viewport: viewport ? { w: Math.round(viewport.w), h: Math.round(viewport.h) } : undefined,
-    safeTop: px(extra.safeTop), safeBottom: px(extra.safeBottom), items }, null, 1);
+    safeTop: px(extra.safeTop), safeBottom: px(extra.safeBottom), options: optionsOf(layout), items }, null, 1);
 }
 
 // Shapes are { left, top, right, bottom, round }; round shapes are treated as circles (or ellipses
@@ -170,14 +189,25 @@ export function saveLayout(layout, storage = globalThis.localStorage) {
 }
 
 // ---------------------------------------------------------------- page side
-export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {}) {
+export function initLayoutEditor({ onEnter = () => {}, onExit = () => {}, onOptions = () => {} } = {}) {
   const $ = (id) => document.getElementById(id);
   const view = $('game-view');
   const ui = { panel: $('layout-editor'), name: $('le-name'), scale: $('le-scale'), scaleValue: $('le-scale-value'),
     warning: $('le-warning'), json: $('le-json'), status: $('le-status'), move: $('le-move'),
-    x: $('le-x'), y: $('le-y'), hint: $('le-hint') };
-  const elements = () => Object.fromEntries([...view.querySelectorAll('[data-adjust]')].map((el) => [el.dataset.adjust, el]));
+    x: $('le-x'), y: $('le-y'), hint: $('le-hint'), cstick: $('le-cstick'), combine: $('le-combine') };
+  const deck = view.querySelector('.control-deck');
   let layout = loadLayout();
+  const opts = () => optionsOf(layout);
+  // With the D-pad and the left slide pad combined, the pad stands in the D-pad's place and uses
+  // the D-pad's position and size: both are the item 'dpad'.
+  const keyOf = (el) => (el.dataset.adjust === 'lstick' && opts().combine ? 'dpad' : el.dataset.adjust);
+  const nameOf = (key) => (key === 'dpad' && opts().combine ? '十字キー／スライドパッド' : ITEM_NAMES[key]);
+  // Only what is shown counts (a hidden C stick or the D-pad/pad not in use has no tap area).
+  const elements = () => {
+    const out = {};
+    for (const el of view.querySelectorAll('[data-adjust]')) if (el.getClientRects().length) out[keyOf(el)] = el;
+    return out;
+  };
   let active = false;
   let selected = null;
   let drag = null;
@@ -198,10 +228,28 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   }
   const extra = () => ({ safeTop: safe('top'), safeBottom: safe('bottom') });
 
+  function showOptions() {
+    const o = opts();
+    if (!deck) return;
+    deck.classList.toggle('cstick-off', !o.cstick);
+    deck.classList.toggle('cstick-on', o.cstick);
+    deck.classList.toggle('combined', o.combine);
+    deck.classList.toggle('pad-stick', o.combine && o.pad === 'stick');
+    deck.classList.toggle('pad-dpad', o.combine && o.pad !== 'stick');
+    const toggle = $('pad-toggle');
+    if (toggle) {
+      const stick = o.pad === 'stick';
+      toggle.querySelector('[data-pad="dpad"]')?.classList.toggle('on', !stick);
+      toggle.querySelector('[data-pad="stick"]')?.classList.toggle('on', stick);
+      toggle.setAttribute('aria-label', `十字キーとスライドパッドを切り替え（いま: ${stick ? 'スライドパッド' : '十字キー'}）`);
+    }
+  }
+
   function apply() {
+    showOptions();
     const { w, h } = size();
-    for (const [key, el] of Object.entries(elements())) {
-      const v = layout.items[key];
+    for (const el of view.querySelectorAll('[data-adjust]')) {
+      const v = layout.items[keyOf(el)];
       el.style.translate = v && (v.x || v.y) ? `${(v.x * w).toFixed(1)}px ${(v.y * h).toFixed(1)}px` : '';
       el.style.scale = v && v.s !== 1 ? String(v.s) : '';
     }
@@ -265,8 +313,8 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     for (const [key, el] of Object.entries(elements())) el.classList.toggle('adjust-overlap', bad.has(key));
     const lines = [];
     // Only what you can see counts here: the widened areas of L/ZL/R/ZR give way by themselves.
-    if (pairs.length) lines.push(`ボタン同士が重なっています: ${pairs.map(([a, b]) => `${ITEM_NAMES[a]}と${ITEM_NAMES[b]}`).join('、')}`);
-    if (onScreen.length) lines.push(`下画面と重なっています: ${onScreen.map((k) => ITEM_NAMES[k]).join('、')}`);
+    if (pairs.length) lines.push(`ボタン同士が重なっています: ${pairs.map(([a, b]) => `${nameOf(a)}と${nameOf(b)}`).join('、')}`);
+    if (onScreen.length) lines.push(`下画面と重なっています: ${onScreen.map((k) => nameOf(k)).join('、')}`);
     ui.warning.textContent = lines.join('\n');
     ui.warning.hidden = !lines.length;
     // Not a warning: iOS's home gesture starts at the bottom edge and a page cannot turn it off.
@@ -277,7 +325,10 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
 
   function renderPanel() {
     const v = selected ? layout.items[selected] || { x: 0, y: 0, s: 1 } : null;
-    ui.name.textContent = selected ? `選択中: ${ITEM_NAMES[selected]}` : 'ボタンを指でドラッグして動かします';
+    ui.name.textContent = selected ? `選択中: ${nameOf(selected)}` : 'ボタンを指でドラッグして動かします';
+    const o = opts();
+    ui.cstick.checked = o.cstick;
+    ui.combine.checked = o.combine;
     ui.scale.disabled = !selected;
     ui.scale.value = v ? v.s : 1;
     ui.scaleValue.textContent = v ? `${Math.round(v.s * 100)}%` : '';
@@ -332,7 +383,7 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     e.stopPropagation();
     const el = e.target.closest('[data-adjust]');
     if (!el || drag) return;
-    selected = el.dataset.adjust;
+    selected = keyOf(el);
     const v = layout.items[selected] || { x: 0, y: 0, s: 1 };
     drag = { key: selected, el, id: e.pointerId, x: e.clientX, y: e.clientY, ox: v.x, oy: v.y, moved: false };
     try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
@@ -404,6 +455,19 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
     });
   }
 
+  // Show the right slide pad / combine the D-pad and the left slide pad. A control that is no
+  // longer shown is deselected; the page releases every held input (onOptions).
+  function setOptions(patch) {
+    const o = { ...opts(), ...patch };
+    layout.options = o;
+    onOptions(o);
+    apply();
+    if (selected && !elements()[selected]) selected = null;
+    commit();
+  }
+  ui.cstick.addEventListener('change', () => setOptions({ cstick: ui.cstick.checked }));
+  ui.combine.addEventListener('change', () => setOptions({ combine: ui.combine.checked }));
+
   $('le-done').onclick = () => exit();
   $('le-reset').onclick = () => {
     if (!confirm('ボタン配置を既定の配置に戻しますか？')) return;
@@ -455,5 +519,17 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   }
 
   apply();
-  return { enter, exit, apply, get active() { return active; }, get layout() { return layout; } };
+  // The 十字 ⇄ パッド button while playing: switches what the D-pad's place shows and remembers it.
+  // The caller releases the D-pad and the stick first, so nothing stays pressed.
+  function togglePad() {
+    const o = opts();
+    if (!o.combine) return o.pad;
+    layout.options = { ...o, pad: o.pad === 'stick' ? 'dpad' : 'stick' };
+    layout = normalizeLayout(layout);
+    saveLayout(layout);
+    apply();
+    return opts().pad;
+  }
+
+  return { enter, exit, apply, togglePad, get options() { return opts(); }, get active() { return active; }, get layout() { return layout; } };
 }

@@ -66,6 +66,12 @@ export function bindTouchControls(root) {
     reset() {
       for (const pointerId of [...active.keys()]) release({ pointerId });
     },
+    // Releases only the pointers holding a control inside one of `nodes` (others stay held).
+    releaseWithin(...nodes) {
+      for (const [pointerId, entry] of [...active]) {
+        if (nodes.some((node) => node && node.contains(entry.element))) release({ pointerId });
+      }
+    },
   };
 }
 
@@ -82,5 +88,6 @@ export function mergeTouchControls(...controls) {
       return out;
     },
     reset() { for (const control of controls) control.reset(); },
+    releaseWithin(...nodes) { for (const control of controls) control.releaseWithin?.(...nodes); },
   };
 }

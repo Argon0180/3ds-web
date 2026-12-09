@@ -89,3 +89,22 @@ test('the pad and the shoulder buttons are read and released together', async ()
   merged.reset();
   assert.deepEqual(merged.read(), { buttons: 0, axes: [0, 0, 0, 0] });
 });
+
+test('switching 十字 ⇄ パッド releases only the D-pad and the stick; other held buttons stay', async () => {
+  const { mergeTouchControls } = await import('../web/gaemboy3ds-touch.js');
+  const { controls, element, fire } = harness();
+  const dpadNode = { contains: (el) => el === down }, stickNode = { contains: (el) => el === stick };
+  const down = element({ button: '5' }), stick = element({ stick: 'left' }), a = element({ button: '8' });
+  fire('pointerdown', down, 1);
+  fire('pointerdown', stick, 2, 100, 50);
+  fire('pointerdown', a, 3);
+  assert.deepEqual(controls.read(), { buttons: (1 << 5) | (1 << 8), axes: [1, 0, 0, 0] });
+  mergeTouchControls(controls).releaseWithin(dpadNode, stickNode);
+  assert.deepEqual(controls.read(), { buttons: 1 << 8, axes: [0, 0, 0, 0] });
+  // A finger still moving or lifting on the released control changes nothing.
+  fire('pointermove', stick, 2, 0, 50);
+  fire('pointerup', down, 1);
+  assert.deepEqual(controls.read(), { buttons: 1 << 8, axes: [0, 0, 0, 0] });
+  fire('pointerup', a, 3);
+  assert.equal(controls.read().buttons, 0);
+});
