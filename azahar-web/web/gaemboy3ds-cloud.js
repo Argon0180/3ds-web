@@ -6,6 +6,7 @@
 // Session expired (30 days) without logging out: downloaded games stay playable offline, new
 // downloads need a new login.
 import { readyInfo, removeCaches } from './gaemboy3ds-rpgmz.js?v=26';
+import { countByPlatform, EMPTY_TEXT, loadPlatform, PLATFORM_LABELS, platformOf, PLATFORMS, savePlatform } from './gaemboy3ds-platform.js?v=26';
 
 const DIR = 'gb3ds-cloud-library';
 const LOGOUT_PENDING = 'gb3ds-cloud-logout-pending';
@@ -28,8 +29,10 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
   const $ = (id) => document.getElementById(id);
   const ui = { section: $('cloud-library'), form: $('cloud-login'), pass: $('cloud-pass'), status: $('cloud-status'),
     list: $('cloud-list'), logout: $('cloud-logout'), title: $('cloud-title'), manage: $('cloud-manage'),
-    recent: $('cloud-recent'), recentWrap: $('cloud-recent-wrap') };
-  const state = { online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '' };
+    recent: $('cloud-recent'), recentWrap: $('cloud-recent-wrap'), head: $('cloud-head'), empty: $('cloud-empty'),
+    tabs: $('platform-tabs'), view: $('selection-view') };
+  const state = { online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '',
+    platform: loadPlatform() };
   if (!navigator.storage?.getDirectory) {
     ui.section.hidden = false;
     ui.status.textContent = 'このブラウザーは端末内のファイル保存（OPFS）に対応していないため、非公開ライブラリを使えません。';
@@ -105,11 +108,14 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     const items = new Map();
     for (const item of state.remote) items.set(item.id, { ...item, remote: true });
     for (const [id, local] of state.local) items.set(id, { ...local, ...(items.get(id) || {}), local });
-    ui.title.hidden = !items.size;
+    if (ui.head) ui.head.hidden = !items.size; else ui.title.hidden = !items.size;
+    renderTabs(items);
     const order = (item) => { const i = THEMES.findIndex(([re]) => re.test(item.title || '')); return i < 0 ? THEMES.length : i; };
     for (const item of [...items.values()].sort((a, b) => order(a) - order(b))) {
       const { local, pct, busy, chip } = info(item);
       const li = el('li', 'game-card');
+      // Cards of the other tab stay in the list, hidden, so a running download keeps its progress row.
+      li.hidden = !!ui.tabs && platformOf(item) !== state.platform;
       li.append(thumb(item), el('div', 'game-name', themeOf(item.title).short), el('span', 'chip', chip));
       li.title = item.title;
       const actions = el('div', 'card-actions');
@@ -149,6 +155,37 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
       card.append(thumb(recent), el('div', 'game-name', themeOf(recent.title).short), el('span', 'chip', '端末に保存済み'), play);
       ui.recent.append(card);
     }
+  }
+
+  // "3DS | PC" switch: same filter for downloaded and not yet downloaded games; empty side says so.
+  function renderTabs(items) {
+    if (!ui.tabs) return;
+    const counts = countByPlatform(items.values());
+    for (const b of ui.tabs.querySelectorAll('[data-platform]')) {
+      const on = b.dataset.platform === state.platform;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      b.querySelector('.count').textContent = String(counts[b.dataset.platform]);
+      b.setAttribute('aria-label', `${PLATFORM_LABELS[b.dataset.platform]} ${counts[b.dataset.platform]}本`);
+    }
+    ui.view?.setAttribute('data-platform', state.platform);
+    ui.empty.textContent = EMPTY_TEXT[state.platform];
+    ui.empty.hidden = !items.size || counts[state.platform] > 0;
+  }
+  function choose(platform, focus = false) {
+    if (!PLATFORMS.includes(platform) || platform === state.platform) return;
+    state.platform = platform;
+    savePlatform(platform);
+    render();
+    if (focus) ui.tabs.querySelector(`[data-platform="${platform}"]`)?.focus();
+  }
+  if (ui.tabs) {
+    ui.tabs.addEventListener('click', (event) => choose(event.target.closest('[data-platform]')?.dataset.platform));
+    ui.tabs.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      choose(PLATFORMS[(PLATFORMS.indexOf(state.platform) + 1) % PLATFORMS.length], true);
+    });
   }
 
   async function refresh() {

@@ -48,8 +48,15 @@
       <h2 class="section-label">最近プレイ</h2>
       <div id="cloud-recent"></div>
     </div>
-    <h2 id="cloud-title" class="section-label">ゲーム一覧</h2>
-    <ul id="cloud-list" class="game-grid"></ul>
+    <div id="cloud-head" class="list-head" hidden>
+      <h2 id="cloud-title" class="section-label">ゲーム一覧</h2>
+      <div id="platform-tabs" class="segmented" role="tablist" aria-label="機種">
+        <button id="platform-3ds" type="button" role="tab" data-platform="3ds" aria-controls="cloud-list">3DS<span class="count"></span></button>
+        <button id="platform-pc" type="button" role="tab" data-platform="pc" aria-controls="cloud-list">PC<span class="count"></span></button>
+      </div>
+    </div>
+    <ul id="cloud-list" class="game-grid" role="tabpanel"></ul>
+    <p id="cloud-empty" class="list-empty" hidden></p>
     <div id="cloud-status" role="status" aria-live="polite"></div>
   </section>
   <section id="library" aria-labelledby="library-title" hidden>

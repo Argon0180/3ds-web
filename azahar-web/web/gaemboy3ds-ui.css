@@ -68,6 +68,27 @@ kbd { background: var(--chip); border-radius: 4px; padding: 0 4px; font-size: .7
 }
 .icon-button:active { background: #30333a; }
 .section-label { font-size: 18px; font-weight: 700; color: #d4d6db; margin: 0 0 12px 2px; }
+/* "ゲーム一覧" with the 3DS | PC switch on the same line */
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.list-head .section-label { margin: 0 0 0 2px; }
+.segmented {
+  display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px;
+  background: #17191d; border: 1px solid var(--card-line);
+}
+.segmented button {
+  min-height: 0; height: 30px; padding: 0 14px; border-radius: 999px; background: transparent;
+  color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .04em; display: inline-flex; align-items: center;
+}
+.segmented button:active { background: #24262b; }
+.segmented button[aria-selected="true"] { background: var(--chip); color: var(--text); box-shadow: 0 1px 2px #0006; }
+.segmented .count { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.segmented button[aria-selected="true"] .count { color: var(--chip-text); }
+.list-empty {
+  margin: 0; padding: 22px 16px; text-align: center; font-size: 13px; color: var(--muted);
+  border: 1px dashed var(--card-line); border-radius: 16px;
+}
+/* The folder library holds 3DS games only. */
+#selection-view[data-platform="pc"] #library { display: none; }
 #cloud-recent-wrap { margin-bottom: 28px; }
 
 .recent-card {
