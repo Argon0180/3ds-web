@@ -16,6 +16,7 @@ import {
   forgetRootHandle, gamesFromFileList, loadRootHandle, metadataOf, openGame, saveRootHandle, scanDirectoryHandle,
 } from './gaemboy3ds-library.js?v=26';
 import { bindTouchControls } from './gaemboy3ds-touch.js?v=26';
+import { createAudioController, describeAudio } from './gaemboy3ds-audio.js?v=26';
 
 const STATE_SIZE = 360;
 const STATUS = ['avvio', 'caricamento…', 'in esecuzione', 'errore'];
@@ -242,31 +243,40 @@ async function initializeFeatures() {
 }
 
 // ---------------------------------------------------------------- audio
-let audioCtx = null;
-let audioNode = null;
+// The AudioContext, its diagnostics and the iOS fixes live in createAudioController
+// (gaemboy3ds-audio.js). ?audiofix=0 turns the fixes off to compare on the same device.
 let audioOn = true;
-async function ensureAudio() {
-  if (audioCtx) return;
-  try {
-    audioCtx = new AudioContext({ latencyHint: 'interactive' });
-    await audioCtx.audioWorklet.addModule('./gaemboy3ds-audio.js?v=26');
-    audioNode = new AudioWorkletNode(audioCtx, 'gaemboy3ds-audio', { outputChannelCount: [2] });
-    audioNode.connect(audioCtx.destination);
-    audioNode.port.postMessage({ type: 'mute', muted: !audioOn });
-    if (memory) initAudio();
-  } catch (err) {
-    log(`[audio] non disponibile: ${err}`);
-    audioCtx = null;
-  }
+const audio = createAudioController({
+  fix: urlParams.get('audiofix') !== '0',
+  moduleUrl: './gaemboy3ds-audio.js?v=26',
+  log,
+  onChange: () => { audioDirty = true; },
+});
+let audioDirty = true;
+// Must be called synchronously from the user gesture: it creates and resumes the context there.
+function ensureAudio(trigger = '操作') {
+  audio.unlock(trigger);
 }
 function initAudio() {
-  if (!audioNode || !memory) return;
-  audioNode.port.postMessage({
+  if (!memory) return;
+  audio.attach({
     type: 'init', buffer: memory.buffer, state: base, srcRate: AUDIO_HZ,
     ringPtr: readI('audioRingPtr'), ringFrames: readI('audioRingFrames'),
   });
-  audioCtx.resume();
+  const c = audio.context;
+  if (c && c.state !== 'running') audio.resume('ゲーム準備完了');
 }
+function renderAudioStats() {
+  audioDirty = false;
+  const s = describeAudio(audio.snapshot());
+  $('s-audio-ctx').textContent = s.context;
+  $('s-audio-ctx').className = /^running/.test(s.context) ? 'good' : /失敗|未作成/.test(s.context) ? 'bad' : 'mid';
+  $('s-audio-history').textContent = s.history;
+  $('s-audio-resume').textContent = s.resumes;
+  $('s-audio-session').textContent = s.session;
+  $('s-audio-worklet').textContent = s.worklet;
+}
+setInterval(() => { if (audioDirty) renderAudioStats(); }, 500);
 
 // ---------------------------------------------------------------- boot
 // opts.name: file name to use instead of file.name (library copies are stored as <id>.bin);
@@ -275,6 +285,9 @@ function boot(file, opts = {}) {
   if (worker) return;
   const name = opts.name || file.name;
   if (/\.cia$/i.test(name)) { notice('CIAの直接インストールは未対応です。対応済みとは扱いません。', 'bad'); return; }
+  // The private library calls boot() after awaits: no gesture left, but creating the context here
+  // lets the next tap resume it (with the fix the first tap anywhere has usually created it).
+  if (audio.fix) audio.unlock('ゲーム起動');
   for (const id of ['demo', 'demo3d']) $(id).disabled = true;
   $('pick').disabled = true;
   $('rom-info').textContent = `${name} · ${(file.size / 1048576).toFixed(1)} MB · letto in locale, nessun upload`;
@@ -599,6 +612,9 @@ function downloadLog() {
     rom: $('rom-info').textContent,
     notice: $('notice').hidden ? '' : $('notice').textContent,
     watchdog,
+    audio: { ...audio.snapshot(), coreFrames: memory ? readI('audioFrames') : null, coreSeconds: memory ? readI('audioFrames') / AUDIO_HZ : null,
+      ringWrite: memory ? readI('audioWrite') >>> 0 : null, ringRead: memory ? readI('audioRead') >>> 0 : null,
+      coreDropped: memory ? readI('audioDropped') : null },
     stats: bench.frames.slice(-240),
     perf: perfHistory,
     logs: logHistory,
@@ -711,7 +727,7 @@ function readSavedMetadata() {
 // the click on «Gioca» provides the gesture, and macOS usually opens the last used folder.
 async function reconnectAndLaunch(game) {
   if (worker) return;
-  ensureAudio();
+  ensureAudio('ライブラリ再接続');
   if (!hasDirectoryPicker) {
     pendingGamePath = game.path;
     libStatus(`Conferma la cartella «${library.folderName || 'dei giochi'}» per avviare «${game.name}».`);
@@ -762,7 +778,7 @@ async function pickFolder() {
 
 async function launchGame(game) {
   if (worker) return;
-  ensureAudio();
+  ensureAudio('ライブラリ起動');
   try {
     const file = await openGame(game);
     localStorage.setItem(LIB_LAST_KEY, game.path);
@@ -823,7 +839,7 @@ $('lib-filter').oninput = renderLibrary;
 
 // ---------------------------------------------------------------- UI
 async function startDemo(name) {
-  ensureAudio();
+  ensureAudio(`デモ ${name}`);
   try {
     const res = await fetch(`./homebrew/${name}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -849,7 +865,7 @@ $('pick').onclick = () => $('file').click();
 $('file').onchange = (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  ensureAudio();
+  ensureAudio('ROMを開く');
   boot(file);
 };
 addEventListener('dragover', (e) => e.preventDefault());
@@ -857,7 +873,7 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   const file = e.dataTransfer?.files?.[0];
   if (!file || worker) return;
-  ensureAudio();
+  ensureAudio('ドロップ');
   boot(file);
 });
 $('throttle').onclick = () => {
@@ -865,11 +881,10 @@ $('throttle').onclick = () => {
   writeI('throttle', next);
   $('throttle').textContent = next ? 'Velocità: 60 fps' : 'Velocità: massima';
 };
-$('audio').onclick = async () => {
+$('audio').onclick = () => {
   audioOn = !audioOn;
-  await ensureAudio();
-  if (audioNode) audioNode.port.postMessage({ type: 'mute', muted: !audioOn });
-  if (audioCtx) audioCtx.resume();
+  audio.setEnabled(audioOn);
+  if (audioOn) ensureAudio('音声ボタン');
   $('audio').textContent = audioOn ? 'Audio: on' : 'Audio: off';
 };
 $('save').onclick = () => worker && worker.postMessage({ type: 'sync' });
@@ -1177,13 +1192,21 @@ document.addEventListener('dblclick', (e) => {
 document.addEventListener('contextmenu', (e) => {
   if (playing() && !insideMenu(e.target)) e.preventDefault();
 });
-// iOS only lets audio start from a user gesture: resume on touch if it was suspended.
-document.addEventListener('pointerdown', () => {
-  if (audioOn && audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
-}, { capture: true });
+// iOS only lets audio start from a user gesture. A touch pointerdown is not an activation
+// event, so with the fix the context is created/resumed on pointerup, touchend, click and keydown
+// (capture phase, so it runs before handlers that preventDefault). ?audiofix=0 keeps the old
+// pointerdown-only resume. An interrupted context (call, Siri, background) resumes on the next
+// gesture, or when the page becomes visible again if iOS allows it.
+for (const type of audio.gestureEvents) {
+  document.addEventListener(type, (e) => audio.gesture(e.pointerType ? `${type}(${e.pointerType})` : type), { capture: true });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) audio.visible('画面に復帰');
+});
+addEventListener('pageshow', (e) => { if (e.persisted) audio.visible('pageshow'); });
 
 const params = new URLSearchParams(location.search);
-if (params.has('mute')) { audioOn = false; $('audio').textContent = 'Audio: off'; }
+if (params.has('mute')) { audioOn = false; audio.setEnabled(false); $('audio').textContent = 'Audio: off'; }
 if (params.get('demo') !== null) (params.get('demo') === '3d' ? $('demo3d') : $('demo')).click();
 
 $('import-backup').onclick = () => $('backup-file').click();
