@@ -82,6 +82,51 @@ export function shapesOverlap(a, b, tolerance = 1) {
   return Math.min(a.right, b.right) - Math.max(a.left, b.left) > tolerance &&
     Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > tolerance;
 }
+// L/ZL/R/ZR have a tap area wider than the button you see (their quarter of the black margin).
+// That extra area only fills free space: fitHitAreas trims it away from everything visible —
+// other buttons, the other shoulder buttons and the bottom screen — keeping `gap` px clear, and
+// never trims the visible button itself. Two widened areas that still meet are split halfway
+// between their visible buttons. All rects are { left, top, right, bottom } in screen px.
+//   wide: { key: { band, core } }  band = the full tap area, core = the visible button
+//   obstacles: { key: rect }       visible parts of everything else
+export const WIDE_KEYS = ['L', 'ZL', 'R', 'ZR'];
+const rectArea = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
+const meets = (a, b, tolerance = 0) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > tolerance &&
+  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > tolerance;
+export function fitHitAreas(wide, obstacles = {}, gap = 4) {
+  const out = {};
+  for (const [key, { band, core }] of Object.entries(wide)) {
+    let r = { left: band.left, top: band.top, right: band.right, bottom: band.bottom };
+    const others = [
+      ...Object.entries(obstacles).filter(([k]) => k !== key).map(([, v]) => v),
+      ...Object.entries(wide).filter(([k]) => k !== key).map(([, v]) => v.core),
+    ];
+    for (const o of others) {
+      if (!meets(r, o, 1) || meets(core, o, 1)) continue; // visible parts meeting are reported, not trimmed
+      const options = [];
+      if (o.bottom <= core.top + 1) options.push({ ...r, top: Math.max(r.top, Math.min(core.top, o.bottom + gap)) });
+      if (o.top >= core.bottom - 1) options.push({ ...r, bottom: Math.min(r.bottom, Math.max(core.bottom, o.top - gap)) });
+      if (o.right <= core.left + 1) options.push({ ...r, left: Math.max(r.left, Math.min(core.left, o.right + gap)) });
+      if (o.left >= core.right - 1) options.push({ ...r, right: Math.min(r.right, Math.max(core.right, o.left - gap)) });
+      if (options.length) r = options.reduce((best, c) => (rectArea(c) > rectArea(best) ? c : best));
+    }
+    out[key] = r;
+  }
+  const keys = Object.keys(out);
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const a = out[keys[i]], b = out[keys[j]];
+      if (!meets(a, b)) continue;
+      const ca = wide[keys[i]].core, cb = wide[keys[j]].core;
+      if (ca.bottom <= cb.top) { const m = (ca.bottom + cb.top) / 2; a.bottom = Math.min(a.bottom, m); b.top = Math.max(b.top, m); }
+      else if (cb.bottom <= ca.top) { const m = (cb.bottom + ca.top) / 2; b.bottom = Math.min(b.bottom, m); a.top = Math.max(a.top, m); }
+      else if (ca.right <= cb.left) { const m = (ca.right + cb.left) / 2; a.right = Math.min(a.right, m); b.left = Math.max(b.left, m); }
+      else if (cb.right <= ca.left) { const m = (cb.right + ca.left) / 2; b.right = Math.min(b.right, m); a.left = Math.max(a.left, m); }
+    }
+  }
+  return out;
+}
+
 // Returns [[keyA, keyB], ...] for every pair of shapes whose tap areas overlap.
 export function findOverlaps(shapes) {
   const keys = Object.keys(shapes);
@@ -144,12 +189,42 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
       el.style.translate = v && (v.x || v.y) ? `${(v.x * w).toFixed(1)}px ${(v.y * h).toFixed(1)}px` : '';
       el.style.scale = v && v.s !== 1 ? String(v.s) : '';
     }
+    fitShoulders();
+  }
+
+  // The visible part of a control: the inner button of L/ZL/R/ZR, the element itself otherwise.
+  const visiblePart = (key, el) => (WIDE_KEYS.includes(key) && el.firstElementChild) || el;
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
+  function bottomScreen() {
+    const canvas = box($('screen'));
+    const w = canvas.right - canvas.left;
+    return { left: canvas.left + w * 0.1, right: canvas.right - w * 0.1, top: (canvas.top + canvas.bottom) / 2, bottom: canvas.bottom };
+  }
+  // Shrinks the widened tap areas of L/ZL/R/ZR so they give way (fitHitAreas), via --hit-inset.
+  function fitShoulders() {
+    const els = elements();
+    const wide = {}, obstacles = {};
+    for (const [key, el] of Object.entries(els)) {
+      if (!el.getClientRects().length) continue;
+      if (WIDE_KEYS.includes(key)) wide[key] = { band: box(el), core: box(visiblePart(key, el)) };
+      else obstacles[key] = box(el);
+    }
+    if (!Object.keys(wide).length) return;
+    obstacles.bottomScreen = bottomScreen();
+    const fitted = fitHitAreas(wide, obstacles);
+    for (const [key, r] of Object.entries(fitted)) {
+      const el = els[key], b = wide[key].band;
+      const s = layout.items[key]?.s || 1;
+      const inset = [r.top - b.top, b.right - r.right, b.bottom - r.bottom, r.left - b.left].map((v) => Math.max(0, v / s));
+      if (inset.every((v) => v < 0.5)) el.style.removeProperty('--hit-inset');
+      else el.style.setProperty('--hit-inset', inset.map((v) => `${v.toFixed(1)}px`).join(' '));
+    }
   }
 
   function shapes() {
     const out = {};
     for (const [key, el] of Object.entries(elements())) {
-      const r = el.getBoundingClientRect();
+      const r = visiblePart(key, el).getBoundingClientRect();
       if (!r.width || !r.height) continue;
       out[key] = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, round: getComputedStyle(el).borderRadius === '50%' };
     }
@@ -159,15 +234,14 @@ export function initLayoutEditor({ onEnter = () => {}, onExit = () => {} } = {})
   function check() {
     const all = shapes();
     const pairs = findOverlaps(all);
-    const canvas = $('screen').getBoundingClientRect();
-    const bottom = { left: canvas.left + canvas.width * 0.1, right: canvas.right - canvas.width * 0.1,
-      top: canvas.top + canvas.height / 2, bottom: canvas.bottom };
+    const bottom = bottomScreen();
     const onScreen = Object.keys(all).filter((k) => !['back', 'menu'].includes(k) && shapesOverlap(all[k], bottom));
     const bad = new Set([...pairs.flat(), ...onScreen]);
     for (const [key, el] of Object.entries(elements())) el.classList.toggle('adjust-overlap', bad.has(key));
     const lines = [];
-    if (pairs.length) lines.push(`押す範囲が重なっています: ${pairs.map(([a, b]) => `${ITEM_NAMES[a]}と${ITEM_NAMES[b]}`).join('、')}`);
-    if (onScreen.length) lines.push(`下画面のタッチに重なっています: ${onScreen.map((k) => ITEM_NAMES[k]).join('、')}`);
+    // Only what you can see counts here: the widened areas of L/ZL/R/ZR give way by themselves.
+    if (pairs.length) lines.push(`ボタン同士が重なっています: ${pairs.map(([a, b]) => `${ITEM_NAMES[a]}と${ITEM_NAMES[b]}`).join('、')}`);
+    if (onScreen.length) lines.push(`下画面と重なっています: ${onScreen.map((k) => ITEM_NAMES[k]).join('、')}`);
     ui.warning.textContent = lines.join('\n');
     ui.warning.hidden = !lines.length;
   }

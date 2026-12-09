@@ -288,6 +288,7 @@ body.playing #notice {
   background: transparent; display: flex; justify-content: center; color: var(--text);
   touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
+.shoulder-col button { position: relative; clip-path: inset(var(--hit-inset, 0px)); }
 .shoulder-col button.upper { align-items: flex-end; padding-bottom: 5px; }
 .shoulder-col button.lower { align-items: flex-start; padding-top: 5px; }
 .shoulder-col button span {
@@ -368,7 +369,16 @@ body.playing #update-banner {
 
 /* ------------------------------------------------------------ "ボタン配置を調整" (play screen only) */
 body.adjusting [data-adjust] { outline: 2px dashed rgb(110 160 240 / 85%); outline-offset: 1px; cursor: grab; }
-body.adjusting .shoulder-col button { outline-offset: -2px; }
+/* L/ZL/R/ZR: the tap area beyond the visible button only fills free space. It gives way to every
+   other button and the bottom screen (fitHitAreas in gaemboy3ds-layout.js sets --hit-inset); the
+   clip also clips hit testing, so the visible buttons always win. The dashes show the actual area. */
+body.adjusting .shoulder-col button { outline: none; }
+body.adjusting .shoulder-col button::after {
+  content: ''; position: absolute; inset: var(--hit-inset, 0px); border: 2px dashed rgb(110 160 240 / 85%);
+  border-radius: 4px; pointer-events: none;
+}
+body.adjusting .shoulder-col button.adjust-selected::after { border: 2px solid #8ab4f8; }
+body.adjusting .shoulder-col button.adjust-overlap::after { border: 2px solid #ff6b6b; }
 body.adjusting [data-adjust].adjust-selected { outline: 2px solid #8ab4f8; }
 body.adjusting [data-adjust].adjust-overlap { outline: 2px solid #ff6b6b; }
 body.adjusting [data-adjust].adjust-dragging { cursor: grabbing; }

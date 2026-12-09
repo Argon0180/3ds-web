@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, TOP_GAP_MAX, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
+  ITEMS, LAYOUT_KEY, SCALE_MAX, SCALE_MIN, TOP_GAP_MAX, WIDE_KEYS, fitHitAreas, findOverlaps, loadLayout, normalizeLayout, saveLayout, serializeLayout, shapesOverlap,
 } from '../web/gaemboy3ds-layout.js';
 
 const memory = () => {
@@ -78,4 +78,50 @@ test('the top gap is kept in px, never negative (the safe area stays clear), sav
   assert.equal(shared.topGap, 0);
   assert.equal(shared.safeTop, 59);
   assert.equal(normalizeLayout(shared).topGap, 0);
+});
+
+// L sits in a 20×100 band (its quarter of the black margin) with a 20×40 visible button at the bottom.
+const R = (left, top, right, bottom) => ({ left, top, right, bottom });
+const lBand = { band: R(0, 0, 20, 100), core: R(0, 60, 20, 100) };
+
+test('the widened tap area of L/ZL/R/ZR keeps its full size when nothing is near', () => {
+  assert.deepEqual(WIDE_KEYS, ['L', 'ZL', 'R', 'ZR']);
+  const out = fitHitAreas({ L: lBand }, { A: R(100, 0, 140, 40), bottomScreen: R(20, 0, 200, 100) });
+  assert.deepEqual(out.L, R(0, 0, 20, 100)); // touching the bottom screen edge is not a meeting
+});
+
+test('the widened area gives way to a button moved into it, keeping the visible button whole', () => {
+  // Y moved over the empty upper part of the band.
+  const out = fitHitAreas({ L: lBand }, { Y: R(5, 10, 45, 40) });
+  assert.deepEqual(out.L, R(0, 44, 20, 100)); // trimmed below Y with a 4 px gap
+  assert.equal(shapesOverlap(out.L, R(5, 10, 45, 40)), false);
+  // Coming from the right: the side that keeps the most area is trimmed.
+  const side = fitHitAreas({ L: { band: R(0, 0, 40, 100), core: R(0, 60, 20, 100) } }, { X: R(30, 0, 60, 100) });
+  assert.deepEqual(side.L, R(0, 0, 26, 100));
+  // Pressed exactly where Y is, Y wins: the point is outside the trimmed L area.
+  const p = { x: 20, y: 25 };
+  assert.ok(!(p.x >= out.L.left && p.x <= out.L.right && p.y >= out.L.top && p.y <= out.L.bottom));
+});
+
+test('visible buttons meeting each other are left as they are (that is the only warning)', () => {
+  const out = fitHitAreas({ L: lBand }, { B: R(10, 70, 50, 110) });
+  assert.deepEqual(out.L, R(0, 0, 20, 100));
+  assert.deepEqual(findOverlaps({ L: { ...lBand.core }, B: R(10, 70, 50, 110) }), [['L', 'B']]);
+});
+
+test('two widened areas share the space between their visible buttons', () => {
+  // ZL moved up into L's band: L's area stops above ZL's button, ZL's stops below L's.
+  const out = fitHitAreas({
+    L: { band: R(0, 0, 20, 100), core: R(0, 60, 20, 100) },
+    ZL: { band: R(0, 30, 20, 130), core: R(0, 30, 20, 50) },
+  });
+  assert.equal(shapesOverlap(out.L, out.ZL, 0), false);
+  assert.ok(out.L.top <= 60 && out.L.bottom >= 100);
+  assert.ok(out.ZL.top <= 30 && out.ZL.bottom >= 50);
+});
+
+test('the widened area never reaches over the bottom screen', () => {
+  // L made larger: its band now reaches into the bottom screen.
+  const out = fitHitAreas({ L: { band: R(-5, 0, 35, 100), core: R(-5, 60, 15, 100) } }, { bottomScreen: R(20, 0, 200, 100) });
+  assert.ok(out.L.right <= 20);
 });
