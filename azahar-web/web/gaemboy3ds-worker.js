@@ -67,20 +67,147 @@ const resetPerf = () => {
   perf.long = [];
 };
 const noteLong = (name, dt) => { if (perf.long.length < 20) perf.long.push(`${name} ${dt.toFixed(0)}ms`); };
+// ---------------------------------------------------------------- GPU diagnostics
+// WebGL returns null from getters once the context is lost (GPU process reset, driver timeout,
+// memory pressure). The core cannot rebuild its GL state, so a loss is reported once, emulation
+// is halted cleanly and saves are flushed, instead of dying later on a null value.
+const GL_LINK_STATUS = 0x8B82;
+const GL_COMPILE_STATUS = 0x8B81;
+const GL_COMPLETION_STATUS = 0x91B1;
+const MAX_LINK_REPORTS = 8;
+const gpu = { lost: false, lostAt: 0, reason: '', pending: new Map(), maxPending: 0, links: 0, failures: 0, reports: 0 };
+let gpuOriginal = {};
+function gpuLost(reason) {
+  if (gpu.lost) return;
+  gpu.lost = true;
+  gpu.lostAt = performance.now();
+  gpu.reason = reason;
+  logLine(`[gpu] contesto WebGL perso (${reason}); link in corso ${gpu.pending.size}, ` +
+    `massimo ${gpu.maxPending}, link totali ${gpu.links}, falliti ${gpu.failures}`);
+  haltEmulation('gpu-lost', reason);
+}
+function describeShader(gl, shader) {
+  const ok = gpuOriginal.getShaderParameter.call(gl, shader, GL_COMPILE_STATUS);
+  const log = gpuOriginal.getShaderInfoLog.call(gl, shader);
+  return `compile=${ok} log=${JSON.stringify((log ?? 'null').slice(0, 300))}`;
+}
+function reportLinkFailure(gl, program, status, pendingAtLink) {
+  gpu.failures++;
+  const lost = gl.isContextLost();
+  if (gpu.reports++ < MAX_LINK_REPORTS) {
+    const log = gpuOriginal.getProgramInfoLog.call(gl, program);
+    const shaders = gpuOriginal.getAttachedShaders.call(gl, program);
+    logLine(`[gpu] link fallito: status=${status} contextLost=${lost} infoLog=` +
+      `${JSON.stringify(log === null ? null : log.slice(0, 300))} shader=${shaders ? shaders.length : 'null'} ` +
+      `in corso al link=${pendingAtLink} ora=${gpu.pending.size}`);
+    for (const shader of shaders || []) logLine(`[gpu]   shader ${describeShader(gl, shader)}`);
+  }
+  if (lost) gpuLost('link fallito con contesto perso');
+}
+function gpuHooks(gl0) {
+  const before = {
+    linkProgram(gl, [program]) {
+      gpu.links++;
+      gpu.pending.set(program, gpu.pending.size);
+      gpu.maxPending = Math.max(gpu.maxPending, gpu.pending.size);
+    },
+  };
+  const after = {
+    getProgramParameter(gl, [program, pname], r) {
+      if (pname === GL_COMPLETION_STATUS && r) gpu.pending.delete(program);
+      if (pname !== GL_LINK_STATUS) return r;
+      const pendingAtLink = gpu.pending.get(program) ?? -1;
+      gpu.pending.delete(program);
+      if (r !== true) reportLinkFailure(gl, program, r, pendingAtLink);
+      return r;
+    },
+    // Emscripten reads .length / .name on these results without a null check.
+    getAttachedShaders(gl, args, r) { return r ?? (noteNull(gl, 'getAttachedShaders'), []); },
+    getActiveUniform(gl, args, r) { return r ?? (noteNull(gl, 'getActiveUniform'), { name: '', size: 0, type: 0 }); },
+    getActiveAttrib(gl, args, r) { return r ?? (noteNull(gl, 'getActiveAttrib'), { name: '', size: 0, type: 0 }); },
+    getActiveUniformBlockName(gl, args, r) { return r ?? (noteNull(gl, 'getActiveUniformBlockName'), ''); },
+    getSupportedExtensions(gl, args, r) { return r ?? (noteNull(gl, 'getSupportedExtensions'), []); },
+  };
+  return { before, after };
+}
+function noteNull(gl, name) {
+  const lost = gl.isContextLost();
+  logLine(`[gpu] ${name} ha restituito null (contextLost=${lost})`);
+  if (lost) gpuLost(`${name} null`);
+}
+function logGpuInfo(gl) {
+  const get = (p) => { try { return gpuOriginal.getParameter.call(gl, p); } catch { return '?'; } };
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = dbg ? get(dbg.UNMASKED_RENDERER_WEBGL) : get(gl.RENDERER);
+  const vendor = dbg ? get(dbg.UNMASKED_VENDOR_WEBGL) : get(gl.VENDOR);
+  const exts = gl.getSupportedExtensions() || [];
+  logLine(`[gpu] ${vendor} / ${renderer} · ${get(gl.VERSION)} · maxTex ${get(gl.MAX_TEXTURE_SIZE)} · ` +
+    `fragUniformVec ${get(gl.MAX_FRAGMENT_UNIFORM_VECTORS)} · vertUniformVec ${get(gl.MAX_VERTEX_UNIFORM_VECTORS)} · ` +
+    `parallelCompile ${exts.includes('KHR_parallel_shader_compile')} · ${exts.length} estensioni`);
+}
+function watchContext() {
+  const C = self.OffscreenCanvas && OffscreenCanvas.prototype;
+  if (!C) return;
+  const getContext = C.getContext;
+  C.getContext = function (type, ...rest) {
+    const gl = getContext.call(this, type, ...rest);
+    if (gl && /webgl/.test(type) && !this.__gbWatched) {
+      this.__gbWatched = true;
+      this.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        gpuLost('evento webglcontextlost');
+      });
+      this.addEventListener('webglcontextrestored', () => {
+        logLine('[gpu] contesto WebGL ripristinato dal browser, ma lo stato del core è perso: ricarica la pagina');
+      });
+      try { logGpuInfo(gl); } catch (err) { logLine(`[gpu] info non disponibili: ${err}`); }
+    }
+    return gl;
+  };
+}
+// Stops the frame loop (no further emulation or GL calls) and flushes saves one last time.
+let halted = false;
+function haltEmulation(kind, detail) {
+  if (halted) return;
+  halted = true;
+  const mc = self.__gb3ds_mc;
+  if (mc) mc.port1.onmessage = null;
+  post(kind, { detail });
+  if (mod && !storageError) {
+    syncSaves('arresto').catch((err) => logLine(`[gaemboy] sincronizzazione finale fallita: ${err}`));
+  }
+}
+self.addEventListener('error', (e) => {
+  const stack = e.error?.stack || `${e.message} (${e.filename}:${e.lineno}:${e.colno})`;
+  logLine(`[worker] eccezione non gestita: ${stack}`);
+  haltEmulation('fatal', String(e.error?.message || e.message));
+});
+self.addEventListener('unhandledrejection', (e) => {
+  logLine(`[worker] promise rifiutata: ${e.reason?.stack || e.reason}`);
+});
+
 function instrumentGL() {
   const P = self.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
   if (!P) return;
   const cat = {};
   for (const [c, names] of Object.entries(GL_CATEGORY)) for (const n of names) cat[n] = c;
+  for (const name of ['getProgramInfoLog', 'getAttachedShaders', 'getShaderParameter', 'getShaderInfoLog', 'getParameter']) {
+    gpuOriginal[name] = P[name];
+  }
+  const { before, after } = gpuHooks();
   for (const name of Object.getOwnPropertyNames(P)) {
     const d = Object.getOwnPropertyDescriptor(P, name);
     if (!d || typeof d.value !== 'function' || name === 'constructor') continue;
     const fn = d.value;
     const c = cat[name] || 'other';
+    const pre = before[name];
+    const post_ = after[name];
     P[name] = function (...args) {
+      if (pre) pre(this, args);
       const t0 = performance.now();
-      const r = fn.apply(this, args);
+      let r = fn.apply(this, args);
       const dt = performance.now() - t0;
+      if (post_) r = post_(this, args, r);
       perf.gl[c] = (perf.gl[c] || 0) + dt;
       if (c === 'shader' && (name === 'linkProgram' || name === 'compileShader')) {
         perf.glCount[name] = (perf.glCount[name] || 0) + 1;
@@ -282,6 +409,7 @@ function instrumentTicks() {
   };
 }
 instrumentGL();
+watchContext();
 instrumentFileReads();
 let lastPerfFlush = performance.now();
 function flushPerf() {

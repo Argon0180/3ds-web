@@ -74,7 +74,25 @@ const HINTS = [
   [/GBA Virtual Console/i, 'I titoli GBA Virtual Console non sono supportati da Azahar.'],
   [/system archive/i, 'Il gioco richiede file di sistema del 3DS che non sono inclusi.'],
   [/ROM metadata/i, 'Il file non sembra un gioco 3DS valido (danneggiato, troncato o di un altro sistema).'],
+  [/contesto WebGL2/i, 'WebGLを作成できません。GPUのリセットが続くと、ブラウザーがWebGLを一時的に禁止することがあります。' +
+    'ブラウザーのウィンドウをすべて閉じて起動し直してから試してください。'],
 ];
+
+// Per-game GPU safe mode: a game whose WebGL context was lost is booted next time with the
+// PICA vertex shader emulated on the CPU (citra_use_hw_shader=disabled) instead of a large
+// generated GLSL vertex shader. ?hwshader=0 forces it, ?hwshader=1 ignores the saved choice.
+const GPU_SAFE_KEY = 'gb3ds-gpu-safe-v1';
+const gameId = (file) => `${file.name}|${file.size}`;
+function gpuSafeGames() {
+  try { return JSON.parse(localStorage.getItem(GPU_SAFE_KEY) || '{}') || {}; } catch { return {}; }
+}
+function markGpuSafe(file, reason) {
+  const games = gpuSafeGames();
+  games[gameId(file)] = { since: new Date().toISOString(), reason };
+  try { localStorage.setItem(GPU_SAFE_KEY, JSON.stringify(games)); return true; } catch { return false; }
+}
+let bootedFile = null;
+let bootedSafe = false;
 function notice(text, kind = 'info') {
   const hint = HINTS.find(([re]) => re.test(text));
   if (hint) text = `${text} — ${hint[1]}`;
@@ -268,7 +286,7 @@ function boot(file) {
   window.scrollTo(0, 0);
   renderLibrary();
   worker.onerror = (e) => {
-    watchdog.reported = true;
+    stopEmulation(`Errore interno: ${e.message || 'sconosciuto'}`);
     const msg = `${e.message || 'errore sconosciuto'} (${e.filename || '?'}:${e.lineno || '?'})`;
     log(`[worker] ${msg}`);
     $('game-status').textContent = 'Errore: apri il Menu per cambiare gioco.';
@@ -296,6 +314,25 @@ function boot(file) {
         break;
       case 'warning':
         featureMessage(data.message, true);
+        break;
+      case 'gpu-lost':
+        stopEmulation('GPU');
+        log(`[gpu] emulazione fermata: ${data.detail}`);
+        if (!bootedSafe && bootedFile && markGpuSafe(bootedFile, data.detail)) {
+          log('[gpu] al prossimo avvio questo gioco userà la modalità sicura');
+          notice('GPUの描画が失われたため、エミュレーションを停止しました（WebGLコンテキスト喪失）。' +
+            'ブラウザー内のセーブは停止時に保存を試みています。次回このゲームは安全モード（頂点シェーダーをCPUで処理）で' +
+            '起動します。ページを再読み込みしてから同じゲームを選んでください。', 'bad');
+        } else {
+          notice('GPUの描画が失われたため、エミュレーションを停止しました（WebGLコンテキスト喪失）' +
+            (bootedSafe ? '。安全モードでも停止しました' : '') + '。ブラウザー内のセーブは停止時に保存を試みています。' +
+            'ブラウザーを再起動してから試し、繰り返す場合は「詳細情報」→「ログを書き出す」で記録してください。', 'bad');
+        }
+        break;
+      case 'fatal':
+        stopEmulation(data.detail);
+        notice(`エミュレーターで内部エラーが発生し、停止しました: ${data.detail}。` +
+          'ページを再読み込みしてください。「詳細情報」→「ログを書き出す」で記録できます。', 'bad');
         break;
       case 'response': {
         const request = pendingRequests.get(data.id);
@@ -348,6 +385,15 @@ function boot(file) {
   if (new URLSearchParams(location.search).get('stream') === 'ring') extraArgs.push('--stream=ring');
   // ?shaders=sync disables background shader linking (default: async, draws skipped until ready).
   if (new URLSearchParams(location.search).get('shaders') === 'sync') extraArgs.push('--shaders=sync');
+  const hwParam = new URLSearchParams(location.search).get('hwshader');
+  bootedFile = file;
+  bootedSafe = !useSw && (hwParam === '0' || (hwParam !== '1' && !!gpuSafeGames()[gameId(file)]));
+  if (bootedSafe) {
+    extraArgs.push('--opt=citra_use_hw_shader=disabled');
+    log('[gpu] modalità sicura: shader dei vertici emulati sulla CPU (citra_use_hw_shader=disabled)');
+    notice('前回GPUが停止したため、このゲームは安全モード（頂点シェーダーをCPUで処理）で起動します。' +
+      '通常モードに戻すにはURLの末尾に ?hwshader=1 を付けて開いてください。', 'info');
+  }
   let offscreen = null;
   if (!useSw && canvas.transferControlToOffscreen) {
     try {
@@ -441,24 +487,29 @@ function updateStats() {
   const avgMs = readF('avgFrameMs');
   const audio = readI('audioFrames');
   const elapsed = (performance.now() - bench.startedAt) / 1000;
-  const speed = (100 * fps) / NATIVE_FPS;
+  const now = performance.now();
+  if (frames !== frameClock.frames) { frameClock.frames = frames; frameClock.at = now; }
+  // emuFps is the core's last measurement: once frames stop it is stale, so do not show it.
+  const live = !stopped && status === 2 && now - frameClock.at < 1500;
+  const speed = live ? (100 * fps) / NATIVE_FPS : 0;
   const buffered = (readI('audioWrite') - readI('audioRead')) >>> 0;
-  $('s-status').textContent = STATUS[status] ?? status;
-  $('game-status').textContent = status === 2 ? (romCopyPct != null && romCopyPct < 100 ? `Prima partita: copia locale del gioco ${romCopyPct}%` : '') : status === 3 ? 'Errore: apri il Menu per cambiare gioco.' : 'Caricamento…';
+  $('s-status').textContent = stopped ? `停止 (${stopped})` : (STATUS[status] ?? status);
+  $('game-status').textContent = stopped ? '停止しました。ページを再読み込みしてください。'
+    : status === 2 ? (!live && frames > 0 ? '応答なし（フレーム停止中）' : romCopyPct != null && romCopyPct < 100 ? `Prima partita: copia locale del gioco ${romCopyPct}%` : '')
+    : status === 3 ? 'Errore: apri il Menu per cambiare gioco.' : 'Caricamento…';
   $('s-renderer').textContent = ctx ? 'Software (CPU)' : 'WebGL2 (GPU)';
-  $('s-status').className = status === 2 ? 'good' : status === 3 ? 'bad' : 'mid';
+  $('s-status').className = stopped || status === 3 ? 'bad' : status === 2 ? 'good' : 'mid';
   $('s-load').textContent = readF('loadMs') ? `${readF('loadMs').toFixed(0)} ms` : '—';
   $('s-frames').textContent = frames;
-  $('s-fps').textContent = fps.toFixed(1);
-  $('s-speed').textContent = `${speed.toFixed(0)}%`;
+  $('s-fps').textContent = live ? fps.toFixed(1) : '— (停止中)';
+  $('s-speed').textContent = live ? `${speed.toFixed(0)}%` : '—';
   $('s-speed').className = speed >= 95 ? 'good' : speed >= 60 ? 'mid' : 'bad';
-  $('s-ms').textContent = `${avgMs.toFixed(1)} ms (budget 16,7)`;
+  $('s-ms').textContent = live ? `${avgMs.toFixed(1)} ms (budget 16,7)` : '—';
   $('s-audio').textContent = audio
     ? `${(audio / AUDIO_HZ).toFixed(1)} s · buffer ${((1000 * buffered) / AUDIO_HZ).toFixed(0)} ms${audioOn ? '' : ' · muto'}`
     : `nessun campione${audioOn ? '' : ' · muto'}`;
   $('s-input').textContent = padName ? `tastiera + ${padName.slice(0, 28)}` : 'tastiera + touch';
   $('s-mem').textContent = `${navigator.hardwareConcurrency} core · ${(memory.buffer.byteLength / 1048576).toFixed(0)} MB`;
-  const now = performance.now();
   if (now - logRate.t >= 2000) {
     logRate = { t: now, total: logTotal, perSec: ((logTotal - logRate.total) * 1000) / (now - logRate.t) };
   }
@@ -473,27 +524,43 @@ function updateStats() {
     notice(msg, status === 3 || /encrypt|fail|error|unable|not supported/i.test(msg) ? 'bad' : 'info');
   }
   if (status === 3 && $('notice').hidden) notice('Il core non è riuscito a caricare il file (Menu → Avanzate).', 'bad');
-  bench.frames.push({ t: elapsed, frames, fps, avgMs, audioSeconds: audio / AUDIO_HZ, status });
+  bench.frames.push({ t: elapsed, frames, fps: live ? fps : 0, avgMs, audioSeconds: audio / AUDIO_HZ, status, live, stopped });
   if (bench.frames.length > 4000) bench.frames.splice(0, bench.frames.length - 4000);
   checkFreeze(status, frames, now);
 }
 
+// Set once the worker reports a fatal error or a lost GPU context: emulation cannot resume in
+// this page, so stale numbers and "resumed" messages must not be shown.
+let stopped = null;
+const frameClock = { frames: -1, at: 0 };
+function stopEmulation(reason) {
+  if (stopped) return;
+  stopped = reason || 'errore';
+  watchdog.reported = true;
+  resetInput();
+  $('touch-controls').disabled = true;
+}
+
 // Watchdog: the stats above are read from shared memory, so they keep updating even when the
 // emulator thread is stuck — a frame counter that stops while "running" means a freeze.
-const watchdog = { frames: -1, since: 0, reported: false };
+const watchdog = { frames: -1, since: 0, reported: false, frozenAt: -1 };
 function checkFreeze(status, frames, now) {
+  if (stopped) return;
   if (status !== 2 || frames !== watchdog.frames) {
-    if (watchdog.reported && status === 2) {
-      log(`[watchdog] l'emulazione è ripartita (frame ${frames})`);
+    // Only a counter that moves past the frame where the freeze was reported is a real resume.
+    if (watchdog.reported && status === 2 && watchdog.frozenAt >= 0 && frames > watchdog.frozenAt) {
+      log(`[watchdog] l'emulazione è ripartita (frame ${watchdog.frozenAt} → ${frames})`);
       notice('L\'emulazione è ripartita.', 'info');
     }
     watchdog.frames = frames;
     watchdog.since = now;
     watchdog.reported = false;
+    watchdog.frozenAt = -1;
     return;
   }
   if (!watchdog.reported && now - watchdog.since > 5000 && !document.hidden) {
     watchdog.reported = true;
+    watchdog.frozenAt = frames;
     log(`[watchdog] nessun frame da ${((now - watchdog.since) / 1000).toFixed(1)} s (fermo a ${frames})`);
     notice(`L'emulazione sembra bloccata (frame fermi a ${frames}). Apri Menu → Avanzate per scaricare il log.`, 'bad');
   }
