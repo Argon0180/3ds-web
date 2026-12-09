@@ -6,6 +6,7 @@
 // Session expired (30 days) without logging out: downloaded games stay playable offline, new
 // downloads need a new login.
 import { readyInfo, removeCaches } from './gaemboy3ds-rpgmz.js?v=26';
+import { initLanPlay } from './gaemboy3ds-lan.js?v=26';
 import { countByPlatform, EMPTY_TEXT, loadPlatform, PLATFORM_LABELS, platformOf, PLATFORMS, savePlatform } from './gaemboy3ds-platform.js?v=26';
 
 const DIR = 'gb3ds-cloud-library';
@@ -33,6 +34,7 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     tabs: $('platform-tabs'), view: $('selection-view') };
   const state = { online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '',
     platform: loadPlatform() };
+  initLanPlay();
   if (!navigator.storage?.getDirectory) {
     ui.section.hidden = false;
     ui.status.textContent = 'このブラウザーは端末内のファイル保存（OPFS）に対応していないため、非公開ライブラリを使えません。';

@@ -1,6 +1,8 @@
 // Play screen for an RPG Maker MZ game of the private library (rpgmz.html?id=<id>).
 // The game runs in a same-origin iframe whose files come from this device only (offline-sw.js
 // serves rpgmz/<id>/... from Cache Storage). Touch controls are the game's own.
+// LAN mode (rpgmz.html?lan=<id>, served by scripts/lan-play-server.py on a PC of the home network):
+// the game comes from that PC (games/<id>/...) and its saves are kept there; no Service Worker.
 import { ID_RE, importSaves, readyInfo } from './gaemboy3ds-rpgmz.js?v=26';
 import { BUTTONS, initPcPad } from './gaemboy3ds-rpgmz-pad.js?v=26';
 
@@ -8,7 +10,11 @@ const $ = (id) => document.getElementById(id);
 const frame = $('game');
 const message = $('message');
 const menu = $('menu');
-const id = new URLSearchParams(location.search).get('id') || '';
+const params = new URLSearchParams(location.search);
+const id = params.get('id') || '';
+const lan = params.get('lan') || '';
+const LAN_ID_RE = /^[a-z0-9_.-]{1,32}$/;
+const home = lan ? '/' : './';
 const base = new URL('./', location.href).href;
 
 function show(text, html = false) {
@@ -63,7 +69,27 @@ async function stretch() {
   }
 }
 
+async function mainLan() {
+  if (!LAN_ID_RE.test(lan)) { show('ゲームが指定されていません。<a href="/">一覧へ戻る</a>', true); return; }
+  $('import-box').hidden = true;
+  $('save-note').textContent = 'セーブはPC側（このゲーム専用のフォルダー）に保存されます。PCのサーバーを止めるとセーブ・ロードできません。';
+  $('menu-home').textContent = 'ゲーム一覧へ戻る';
+  const res = await fetch('/api/games', { cache: 'no-store' });
+  if (res.status === 401) { location.href = '/'; return; }
+  const game = res.ok ? (await res.json()).find((g) => g.id === lan) : null;
+  if (!game) { show('このゲームはPC側の設定にありません。<a href="/">一覧へ戻る</a>', true); return; }
+  document.title = game.title;
+  $('menu-title').textContent = game.title;
+  frame.src = `/games/${encodeURIComponent(lan)}/index.html`;
+  frame.hidden = false;
+  frame.addEventListener('load', () => { message.hidden = true; frame.focus(); stretch(); });
+  $('menu-btn').hidden = false;
+  startPad();
+  hint();
+}
+
 async function main() {
+  if (lan) return mainLan();
   if (!ID_RE.test(id)) { show('ゲームが指定されていません。<a href="./">ホームへ戻る</a>', true); return; }
   if (!(await controlled())) {
     show('このブラウザーではオフライン用の仕組み（Service Worker）が使えないため起動できません。<a href="./">ホームへ戻る</a>', true);
@@ -113,7 +139,7 @@ $('pad-scale').oninput = (event) => {
 $('menu-btn').onclick = () => { pad?.releaseAll(); $('import-result').textContent = ''; menu.showModal(); };
 $('menu-close').onclick = () => { menu.close(); frame.focus(); };
 $('menu-home').onclick = () => {
-  if (confirm('ホームへ戻ります。セーブしていない進行は失われます。よろしいですか？')) location.href = './';
+  if (confirm('ホームへ戻ります。セーブしていない進行は失われます。よろしいですか？')) location.href = home;
 };
 $('menu-reload').onclick = () => {
   if (!confirm('ゲームを最初（タイトル画面）から読み込み直します。セーブしていない進行は失われます。')) return;

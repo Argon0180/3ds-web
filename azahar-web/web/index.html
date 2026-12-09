@@ -57,6 +57,19 @@
     </div>
     <ul id="cloud-list" class="game-grid" role="tabpanel"></ul>
     <p id="cloud-empty" class="list-empty" hidden></p>
+    <div id="lan-play" class="lan-play">
+      <div class="lan-row">
+        <button id="lan-open" type="button">PCで遊ぶ（同じWi-Fi）</button>
+        <button id="lan-edit" type="button" class="alt">アドレス</button>
+      </div>
+      <p class="lan-note">PCのゲームをダウンロードせずに遊びます。接続先: <span id="lan-where">未設定</span></p>
+      <form id="lan-form" class="lan-form" hidden>
+        <label for="lan-address">PCのアドレス（PCのサーバーが表示したもの）</label>
+        <input id="lan-address" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.10:8765">
+        <div class="lan-row"><button type="submit">保存して開く</button><button id="lan-cancel" type="button" class="alt">やめる</button></div>
+        <p id="lan-error" class="lan-note bad" role="alert"></p>
+      </form>
+    </div>
     <div id="cloud-status" role="status" aria-live="polite"></div>
   </section>
   <section id="library" aria-labelledby="library-title" hidden>

@@ -36,7 +36,8 @@ def main(deploy, core, library=None):
         raise SystemExit('commit the web, cloudflare and scripts changes first')
     allowed = lambda p: p.startswith(('azahar-web/web/', 'azahar-web/tests/', 'docs/', 'cloudflare/', 'scripts/')) or \
         p in {'azahar-web/scripts/make-save-zip.py', 'azahar-web/scripts/make-library.py',
-                                                  'azahar-web/scripts/make-rpgmz-package.py'}
+                                                  'azahar-web/scripts/make-rpgmz-package.py',
+                                                  'azahar-web/scripts/lan-play-server.py', 'azahar-web/scripts/lan-play-server.cmd'}
     bad = [p for p in git('diff', '--name-only', core, 'HEAD').splitlines() if not allowed(p)]
     if bad:
         raise SystemExit(f'core/build inputs changed since {core}, rebuild WASM instead: {bad}')

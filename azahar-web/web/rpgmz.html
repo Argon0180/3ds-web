@@ -80,11 +80,13 @@
   <label class="toggle"><input id="pad-visible" type="checkbox"> 仮想ボタンを表示</label>
   <button id="pad-adjust" type="button">ボタン配置を調整</button>
   <p class="note">ボタンの配置はPCの全作品で共通です（3DSの配置とは別に保存）。縦向きと横向きで別々に覚えます。</p>
+  <div id="import-box">
   <label class="button" for="import-file">PCのセーブを取り込む（.rmmzsave）</label>
   <input id="import-file" type="file" accept=".rmmzsave" multiple hidden>
   <p class="note">PC版の save フォルダーの file*.rmmzsave と global.rmmzsave をまとめて選んでください。ブラウザー内に同じ番号のセーブがあるときは上書きせずに飛ばします。</p>
   <p id="import-result" role="status"></p>
-  <p class="note">セーブはこの端末のブラウザー内（このゲーム専用の領域）に保存されます。3DSのセーブとは別です。</p>
+  </div>
+  <p class="note" id="save-note">セーブはこの端末のブラウザー内（このゲーム専用の領域）に保存されます。3DSのセーブとは別です。</p>
 </dialog>
 <script type="module" src="./gaemboy3ds-rpgmz-page.js?v=26"></script>
 </body>
