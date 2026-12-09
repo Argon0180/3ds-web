@@ -87,8 +87,9 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
   function info(item) {
     const local = item.local;
     const pct = item.parts ? Math.floor((100 * (local?.done?.length || 0)) / item.parts) : 0;
-    return { local, pct, busy: state.downloading === item.id,
-      chip: local?.complete ? '端末に保存済み' : local ? `ダウンロード途中 ${pct}%` : `未ダウンロード · ${size(item.size)}` };
+    const busy = state.downloading === item.id;
+    return { local, pct, busy,
+      chip: busy ? 'ダウンロード中' : local?.complete ? '端末に保存済み' : local ? `ダウンロード途中 ${pct}%` : `未ダウンロード · ${size(item.size)}` };
   }
 
   function render() {
