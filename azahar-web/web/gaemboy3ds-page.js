@@ -17,6 +17,7 @@ import {
 } from './gaemboy3ds-library.js?v=26';
 import { bindTouchControls, mergeTouchControls } from './gaemboy3ds-touch.js?v=26';
 import { createAudioController, describeAudio } from './gaemboy3ds-audio.js?v=26';
+import { initLayoutEditor } from './gaemboy3ds-layout.js?v=26';
 
 const STATE_SIZE = 360;
 const STATUS = ['起動中', '読込中…', '実行中', 'エラー'];
@@ -42,6 +43,12 @@ const gameMenu = $('game-menu');
 // The pad below the screens and the L/ZL/R/ZR buttons beside the bottom screen are two touch roots
 // with the same pointer handling (gaemboy3ds-touch.js); their states are merged every frame.
 const touchControls = mergeTouchControls(bindTouchControls($('touch-controls')), bindTouchControls($('shoulder-controls')));
+// "ボタン配置を調整": while active, the editor takes every pointer event of the play screen and no
+// input reaches the game (see gaemboy3ds-layout.js).
+const layoutEditor = initLayoutEditor({
+  onEnter: () => { resetInput(); refreshFeatureControls(); },
+  onExit: () => { resetInput(); refreshFeatureControls(); canvas.focus({ preventScroll: true }); },
+});
 function setTouchDisabled(disabled) {
   $('touch-controls').disabled = $('shoulder-controls').disabled = disabled;
 }
@@ -142,7 +149,7 @@ function featureMessage(message, error = false) {
 
 function refreshFeatureControls() {
   const running = !!memory && readI('status') === 2;
-  setTouchDisabled(!running || gameMenu.open);
+  setTouchDisabled(!layoutEditor.active && (!running || gameMenu.open));
   $('back-library').disabled = $('leave-game').disabled = featureBusy || mediaBusy;
   $('storage-actions').disabled = $('save-actions').disabled = $('cheat-actions').disabled = !running || !storageAvailable || featureBusy;
   $('media-actions').disabled = !running || mediaBusy;
@@ -303,6 +310,7 @@ function boot(file, opts = {}) {
   $('selection-view').hidden = true;
   $('game-view').hidden = false;
   document.body.classList.add('playing');
+  layoutEditor.apply();
   $('game-title').textContent = opts.title || name.replace(/\.(3ds|cci|cxi|app|3dsx|elf|axf)$/i, '');
   $('notice').hidden = true;
   $('game-status').textContent = '読込中…';
@@ -465,7 +473,7 @@ function readGamepad() {
 }
 
 function frame() {
-  const acceptingInput = !gameMenu.open && !document.hidden && readI('status') === 2;
+  const acceptingInput = !gameMenu.open && !layoutEditor.active && !document.hidden && readI('status') === 2;
   const pad = acceptingInput ? readGamepad() : { buttons: 0, axes: [0, 0, 0, 0] };
   const touch = touchControls.read();
   writeI('buttons', acceptingInput ? keyButtons | pad.buttons | touch.buttons : 0);
@@ -925,6 +933,10 @@ gameMenu.addEventListener('close', () => {
   canvas.focus({ preventScroll: true });
 });
 $('leave-game').onclick = () => $('back-library').click();
+$('adjust-layout').onclick = () => {
+  gameMenu.close();
+  layoutEditor.enter();
+};
 $('back-library').onclick = async () => {
   if (!confirm('ライブラリに戻りますか？ ゲーム内でセーブしていない進行と、保存していないステートは失われます。')) return;
   resetInput();
@@ -1148,7 +1160,7 @@ addEventListener('pagehide', () => {
 const isControl = (target) => target instanceof Element &&
   !!target.closest('input, textarea, select, button, summary, a, [contenteditable="true"]');
 addEventListener('keydown', (e) => {
-  if (!memory || gameMenu.open || readI('status') !== 2 || isControl(e.target)) return;
+  if (!memory || gameMenu.open || layoutEditor.active || readI('status') !== 2 || isControl(e.target)) return;
   if (e.code in KEYMAP) { keyButtons |= 1 << KEYMAP[e.code]; e.preventDefault(); }
   if (e.code in STICK_KEYS) { keySticks.add(e.code); e.preventDefault(); }
 });
@@ -1174,7 +1186,7 @@ document.addEventListener('visibilitychange', () => {
 // libretro pointer space is [-0x7fff, 0x7fff] over the whole output frame; the core maps it onto
 // the bottom screen when it falls inside its rectangle. Works for mouse, pen and touch.
 function pointer(e, down) {
-  if (!memory || gameMenu.open || readI('status') !== 2) return;
+  if (!memory || gameMenu.open || layoutEditor.active || readI('status') !== 2) return;
   const r = canvas.getBoundingClientRect();
   const coordinate = (position, start, size) =>
     Math.round(Math.max(-1, Math.min(1, ((position - start) / size) * 2 - 1)) * 0x7fff);
@@ -1183,7 +1195,7 @@ function pointer(e, down) {
   if (down !== undefined) writeI('pointerDown', down ? 1 : 0);
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (screenPointer !== null || !memory || gameMenu.open || readI('status') !== 2) return;
+  if (screenPointer !== null || !memory || gameMenu.open || layoutEditor.active || readI('status') !== 2) return;
   e.preventDefault();
   screenPointer = e.pointerId;
   canvas.setPointerCapture(e.pointerId);
@@ -1199,7 +1211,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.
 
 // iOS Safari: stop pinch/double-tap zoom, rubber-band scroll and long-press callouts while playing.
 const playing = () => document.body.classList.contains('playing');
-const insideMenu = (target) => target instanceof Element && !!target.closest('#game-menu');
+const insideMenu = (target) => target instanceof Element && !!target.closest('#game-menu, #layout-editor');
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(type, (e) => e.preventDefault());
 }
@@ -1249,6 +1261,8 @@ homeMenu.addEventListener('click', (e) => {
 function trackViewport() {
   const h = window.visualViewport?.height || window.innerHeight;
   document.documentElement.style.setProperty('--vvh', `${Math.round(h)}px`);
+  layoutEditor.apply();
+  requestAnimationFrame(() => layoutEditor.apply());
 }
 trackViewport();
 window.visualViewport?.addEventListener('resize', trackViewport);

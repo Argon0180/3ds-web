@@ -72,9 +72,9 @@
 </section>
 <section id="game-view" aria-label="ゲーム" hidden>
   <header class="game-header">
-    <button id="leave-game" type="button" class="bar-button" aria-label="ゲームを変更"><svg><use href="#i-back"/></svg></button>
+    <button id="leave-game" type="button" class="bar-button" data-adjust="back" aria-label="ゲームを変更"><svg><use href="#i-back"/></svg></button>
     <h1 id="game-title">ゲーム</h1>
-    <button id="open-menu" type="button" class="bar-button" aria-haspopup="dialog" aria-controls="game-menu" aria-label="メニュー"><svg><use href="#i-more"/></svg></button>
+    <button id="open-menu" type="button" class="bar-button" data-adjust="menu" aria-haspopup="dialog" aria-controls="game-menu" aria-label="メニュー"><svg><use href="#i-more"/></svg></button>
   </header>
   <div class="stage">
     <div class="screen-frame">
@@ -82,12 +82,12 @@
       <fieldset id="shoulder-controls" disabled aria-label="L・R・ZL・ZRボタン">
         <legend class="sr-only">L・R・ZL・ZRボタン</legend>
         <div class="shoulder-col left">
-          <button type="button" class="upper" data-button="10"><span>L</span></button>
-          <button type="button" class="lower" data-button="12"><span>ZL</span></button>
+          <button type="button" class="upper" data-button="10" data-adjust="L"><span>L</span></button>
+          <button type="button" class="lower" data-button="12" data-adjust="ZL"><span>ZL</span></button>
         </div>
         <div class="shoulder-col right">
-          <button type="button" class="upper" data-button="11"><span>R</span></button>
-          <button type="button" class="lower" data-button="13"><span>ZR</span></button>
+          <button type="button" class="upper" data-button="11" data-adjust="R"><span>R</span></button>
+          <button type="button" class="lower" data-button="13" data-adjust="ZR"><span>ZR</span></button>
         </div>
       </fieldset>
     </div>
@@ -96,29 +96,51 @@
   <fieldset id="touch-controls" disabled aria-label="タッチ操作">
     <legend class="sr-only">タッチ操作</legend>
     <div class="control-deck">
-      <div class="stick" data-stick="left" role="group" aria-label="スライドパッド：ドラッグして操作"><span class="stick-knob"></span></div>
-      <div class="stick cstick" data-stick="right" role="group" aria-label="Cスティック：ドラッグして操作"><span class="stick-knob"></span></div>
-      <div class="button-cross dpad" role="group" aria-label="十字キー">
+      <div class="stick" data-stick="left" data-adjust="lstick" role="group" aria-label="スライドパッド：ドラッグして操作"><span class="stick-knob"></span></div>
+      <div class="stick cstick" data-stick="right" data-adjust="cstick" role="group" aria-label="Cスティック：ドラッグして操作"><span class="stick-knob"></span></div>
+      <div class="button-cross dpad" data-adjust="dpad" role="group" aria-label="十字キー">
         <button type="button" class="north" data-button="4" aria-label="上">↑</button>
         <button type="button" class="west" data-button="6" aria-label="左">←</button>
         <button type="button" class="east" data-button="7" aria-label="右">→</button>
         <button type="button" class="south" data-button="5" aria-label="下">↓</button>
       </div>
       <div class="system-buttons">
-        <button type="button" data-button="2">選択</button>
-        <button type="button" data-button="3">スタート</button>
+        <button type="button" data-button="2" data-adjust="select">選択</button>
+        <button type="button" data-button="3" data-adjust="start">スタート</button>
       </div>
       <div class="button-cross face-buttons" role="group" aria-label="A・B・X・Yボタン">
-        <button type="button" class="north" data-button="9">X</button>
-        <button type="button" class="west" data-button="1">Y</button>
-        <button type="button" class="east" data-button="8">A</button>
-        <button type="button" class="south" data-button="0">B</button>
+        <button type="button" class="north" data-button="9" data-adjust="X">X</button>
+        <button type="button" class="west" data-button="1" data-adjust="Y">Y</button>
+        <button type="button" class="east" data-button="8" data-adjust="A">A</button>
+        <button type="button" class="south" data-button="0" data-adjust="B">B</button>
       </div>
     </div>
   </fieldset>
 </section>
 <div id="notice" role="status" hidden></div>
 </main>
+<div id="layout-editor" role="dialog" aria-labelledby="le-title" hidden>
+  <div class="le-head">
+    <strong id="le-title">調整モード</strong>
+    <span id="le-name">ボタンを指でドラッグして動かします</span>
+  </div>
+  <p class="le-note">調整中はゲームに入力しません。配置はこの端末に自動で保存されます。</p>
+  <div class="le-scale-row">
+    <label for="le-scale">大きさ</label>
+    <input id="le-scale" type="range" min="0.6" max="1.6" step="0.05" value="1" disabled>
+    <output id="le-scale-value" for="le-scale"></output>
+  </div>
+  <p id="le-warning" role="alert" hidden></p>
+  <div class="le-actions">
+    <button id="le-done" type="button">完了</button>
+    <button id="le-reset" type="button" class="alt">元に戻す（既定の配置）</button>
+    <button id="le-copy" type="button" class="alt">値をコピー</button>
+    <button id="le-move" type="button" class="alt">パネルを下へ</button>
+  </div>
+  <div id="le-status" role="status" aria-live="polite"></div>
+  <label for="le-json" class="le-json-label">現在の値（長押しで選択してコピーできます）</label>
+  <textarea id="le-json" rows="3" readonly spellcheck="false"></textarea>
+</div>
 
 <dialog id="home-menu" class="sheet" aria-labelledby="home-menu-title">
   <div class="sheet-grabber" aria-hidden="true"></div>
@@ -207,6 +229,7 @@
 
     <section data-section="controls" hidden>
       <div class="menu-group">
+        <button id="adjust-layout" type="button" class="menu-row plain">ボタン配置を調整</button>
         <button id="throttle" type="button" class="menu-row plain" disabled>速度: 60fps（標準）</button>
       </div>
       <fieldset id="media-actions" disabled>
