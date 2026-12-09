@@ -106,6 +106,26 @@ function markGpuSafe(file, reason) {
   games[gameId(file)] = { since: new Date().toISOString(), reason };
   try { localStorage.setItem(GPU_SAFE_KEY, JSON.stringify(games)); return true; } catch { return false; }
 }
+function clearGpuSafe(file) {
+  const games = gpuSafeGames();
+  delete games[gameId(file)];
+  try { localStorage.setItem(GPU_SAFE_KEY, JSON.stringify(games)); return true; } catch { return false; }
+}
+// iOS frees the WebGL context of a page that stays in the background (another app in front, the
+// screen locked). That is not a GPU fault of the game, so it must not switch the game to safe
+// mode. The loss can be reported while hidden or right after coming back, hence the grace time.
+const BACKGROUND_GRACE_MS = 5000;
+const pageVisibility = { hiddenAt: document.hidden ? 0 : -1, shownAt: -1 };
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pageVisibility.hiddenAt = performance.now();
+  else pageVisibility.shownAt = performance.now();
+});
+addEventListener('pagehide', () => { pageVisibility.hiddenAt = performance.now(); });
+addEventListener('pageshow', () => { if (!document.hidden) pageVisibility.shownAt = performance.now(); });
+function lostInBackground(state, hidden, now) {
+  if (hidden) return true;
+  return state.hiddenAt >= 0 && state.shownAt >= state.hiddenAt && now - state.shownAt < BACKGROUND_GRACE_MS;
+}
 let bootedFile = null;
 let bootedSafe = false;
 function notice(text, kind = 'info') {
@@ -351,7 +371,12 @@ function boot(file, opts = {}) {
       case 'gpu-lost':
         stopEmulation('GPU');
         log(`[gpu] emulazione fermata: ${data.detail}`);
-        if (!bootedSafe && bootedFile && markGpuSafe(bootedFile, data.detail)) {
+        if (lostInBackground(pageVisibility, document.hidden, performance.now())) {
+          log('[gpu] contesto perso con la pagina in background: nessuna modalità sicura');
+          notice('別のアプリに移っている間に、iPhoneがゲーム画面の描画（GPU）を解放したため、エミュレーションを停止しました。' +
+            'ゲームの不具合ではないので、安全モードにはしません。ブラウザー内のセーブは停止時に保存を試みています。' +
+            'メニューの「ゲームを変更」から、同じゲームを起動し直してください。', 'bad');
+        } else if (!bootedSafe && bootedFile && markGpuSafe(bootedFile, data.detail)) {
           log('[gpu] al prossimo avvio questo gioco userà la modalità sicura');
           notice('GPUの描画が失われたため、エミュレーションを停止しました（WebGLコンテキスト喪失）。' +
             'ブラウザー内のセーブは停止時に保存を試みています。次回このゲームは安全モード（頂点シェーダーをCPUで処理）で' +
@@ -424,8 +449,25 @@ function boot(file, opts = {}) {
   if (bootedSafe) {
     extraArgs.push('--opt=citra_use_hw_shader=disabled');
     log('[gpu] modalità sicura: shader dei vertici emulati sulla CPU (citra_use_hw_shader=disabled)');
-    notice('前回GPUが停止したため、このゲームは安全モード（頂点シェーダーをCPUで処理）で起動します。' +
-      '通常モードに戻すにはURLの末尾に ?hwshader=1 を付けて開いてください。', 'info');
+    notice('前回GPUが停止したため、このゲームは安全モード（頂点シェーダーをCPUで処理）で起動しました。', 'info');
+    const safeFile = bootedFile;
+    const box = $('notice');
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'notice-action';
+    back.textContent = '通常モードに戻す';
+    back.onclick = () => {
+      clearGpuSafe(safeFile);
+      log('[gpu] modalità sicura rimossa dall’utente');
+      notice('通常モードに戻しました。次にこのゲームを起動したときから通常モードになります（今の起動は安全モードのままです）。', 'info');
+      setTimeout(() => { if (/通常モードに戻しました/.test(box.textContent)) box.hidden = true; }, 6000);
+    };
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'notice-action';
+    close.textContent = '閉じる';
+    close.onclick = () => { box.hidden = true; };
+    box.append(' ', back, ' ', close);
   }
   let offscreen = null;
   if (!useSw && canvas.transferControlToOffscreen) {
