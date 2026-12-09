@@ -27,6 +27,25 @@ export const LABEL_MAX = 10;
 export const ORIENTATIONS = ['landscape', 'portrait'];
 
 export const DPAD = { id: 'dpad', name: '十字キー', keys: ['up', 'down', 'left', 'right'] };
+// The D-pad is the 3DS play screen's D-pad (index.html .button-cross.dpad): four square buttons in
+// a 3x3 grid of --k cells. A touch presses the button it starts on and keeps it while the finger
+// slides (no change of direction, like the 3DS pointer capture); the centre and the corners do
+// nothing; diagonals take two fingers. The directions go to the game as MZ Input keys.
+export const DPAD_DIRS = [
+  { name: 'up', cls: 'north', arrow: '↑', label: '上' },
+  { name: 'left', cls: 'west', arrow: '←', label: '左' },
+  { name: 'right', cls: 'east', arrow: '→', label: '右' },
+  { name: 'down', cls: 'south', arrow: '↓', label: '下' },
+];
+// --k of the 3DS touch controls (gaemboy3ds-ui.css #touch-controls) for a w x h screen: portrait
+// and tablets size the pad from the width and the height left under the screens; landscape phones
+// use 8vh. rpgmz.html sets the same --k in CSS (with the safe areas) and the pad reads it.
+export function unitOf(w, h, safe = { top: 0, bottom: 0 }) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (w > h && h <= 520) return clamp(h * 0.08, 28, 40);
+  const left = h - (safe.top + 12) - Math.max(6, safe.bottom) - (Math.min(w, 560) - 16) * 1.2 - 66;
+  return clamp(Math.min((w - 124) / 6, left / 5.1), 28, 46);
+}
 // The menu button (≡ of rpgmz.html): placed by CSS like the 3DS play screen's menu button; the
 // layout only keeps the user's offset ({x, y} in screen fractions) and size, per orientation.
 export const MENU = { id: 'menu', name: 'メニューボタン' };
@@ -89,7 +108,7 @@ export const DEFAULT_BUTTONS = [
 // 393x300 band in the middle; the buttons go below it, PageUp/PageDown above it.
 export const DEFAULTS = {
   landscape: {
-    dpad: { h: 'left', v: 'bottom', dx: 24, dy: 28, w: 124, h2: 124 },
+    dpad: { h: 'left', v: 'bottom', dx: 24, dy: 28, k: 3 }, // 3 x --k, like the 3DS D-pad
     ok: { h: 'right', v: 'bottom', dx: 22, dy: 92, w: 62, h2: 62 },
     cancel: { h: 'right', v: 'bottom', dx: 92, dy: 40, w: 56, h2: 56 },
     dash: { h: 'right', v: 'bottom', dx: 26, dy: 22, w: 54, h2: 54 },
@@ -97,7 +116,7 @@ export const DEFAULTS = {
     pagedown: { h: 'right', v: 'top', dx: 20, dy: 14, w: 54, h2: 34 },
   },
   portrait: {
-    dpad: { h: 'left', v: 'bottom', dx: 24, dy: 58, w: 136, h2: 136 },
+    dpad: { h: 'left', v: 'bottom', dx: 24, dy: 58, k: 3 },
     ok: { h: 'right', v: 'bottom', dx: 26, dy: 128, w: 66, h2: 66 },
     cancel: { h: 'right', v: 'bottom', dx: 104, dy: 74, w: 58, h2: 58 },
     dash: { h: 'right', v: 'bottom', dx: 30, dy: 44, w: 56, h2: 56 },
@@ -216,17 +235,18 @@ export const orientationOf = (w, h) => (w >= h ? 'landscape' : 'portrait');
 
 // Size of a button at s = 1: the default size for the default ids, a circle (short labels) or a
 // pill (longer ones) for added buttons.
-function baseOf(o, id, label = '') {
+function baseOf(o, id, label = '', k = 40) {
   const d = DEFAULTS[o][id];
+  if (d?.k) return { ...d, w: d.k * k, h2: d.k * k };
   if (d) return d;
   const long = [...label].length > 3;
   return { center: true, w: long ? 76 : ADDED_SIZE, h2: long ? 40 : ADDED_SIZE };
 }
 
 // Rectangle of one button on a w x h screen (CSS px), kept inside the screen.
-export function placeOf(layout, id, w, h, label = buttonsOf(layout).find((b) => b.id === id)?.label) {
+export function placeOf(layout, id, w, h, label = buttonsOf(layout).find((b) => b.id === id)?.label, k = unitOf(w, h)) {
   const o = orientationOf(w, h);
-  const d = baseOf(o, id, label);
+  const d = baseOf(o, id, label, k);
   const v = layout[o]?.[id] || { x: 0, y: 0, s: 1 };
   const bw = d.w * v.s;
   const bh = d.h2 * v.s;
@@ -236,21 +256,6 @@ export function placeOf(layout, id, w, h, label = buttonsOf(layout).find((b) => 
   const left = Math.max(0, Math.min(w - bw, cx - bw / 2));
   const top = Math.max(0, Math.min(h - bh, cy - bh / 2));
   return { left, top, width: bw, height: bh };
-}
-
-// D-pad: direction(s) for a touch at (dx, dy) from the centre of a pad of radius r. A small dead
-// zone in the middle; diagonals when the angle is within 22.5° of one.
-export function dpadKeys(dx, dy, r) {
-  const dist = Math.hypot(dx, dy);
-  if (dist < r * 0.2) return [];
-  const angle = (Math.atan2(dy, dx) * 180) / Math.PI; // 0 = right, 90 = down
-  const keys = [];
-  const near = (a, target) => Math.abs(((a - target + 540) % 360) - 180) <= 67.5;
-  if (near(angle, 0)) keys.push('right');
-  if (near(angle, 180)) keys.push('left');
-  if (near(angle, 90)) keys.push('down');
-  if (near(angle, -90)) keys.push('up');
-  return keys;
 }
 
 // ---------------------------------------------------------------- layout edits (pure)
@@ -331,7 +336,7 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
   let layout = loadPcLayout();
   let editing = false;
   let selected = null;
-  const held = new Map(); // pointerId -> { names: Set, key? }
+  const held = new Map(); // pointerId -> { names: Set, key?, el }
   const elements = new Map();
   const touched = new Set(); // Input names this pad has written
   const visible = () => layout.visible ?? coarse;
@@ -363,12 +368,12 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
     if (!h) return;
     held.delete(pointerId);
     if (h.key) sendKey('keyup', h.key);
+    if (h.el && ![...held.values()].some((o) => o.el === h.el)) h.el.classList.remove('pressed');
     setKeys();
   }
   function releaseAll() {
     for (const id of [...held.keys()]) release(id);
-    for (const el of elements.values()) el.classList.remove('pressed');
-    for (const el of root.querySelectorAll('.dpad span')) el.classList.remove('on');
+    for (const el of root.querySelectorAll('.pressed')) el.classList.remove('pressed');
   }
 
   function build(def) {
@@ -376,22 +381,31 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
     const el = document.createElement('div');
     el.className = `pad-button pad-${isDpad ? 'dpad dpad' : def.id}`;
     el.dataset.id = def.id;
-    el.setAttribute('role', 'button');
+    el.setAttribute('role', isDpad ? 'group' : 'button');
     el.setAttribute('aria-label', isDpad ? DPAD.name : def.label);
-    if (isDpad) el.innerHTML = '<span class="up"></span><span class="down"></span><span class="left"></span><span class="right"></span>';
-    else el.textContent = def.label;
+    if (isDpad) {
+      for (const d of DPAD_DIRS) {
+        const dir = document.createElement('span');
+        dir.className = `dir ${d.cls}`;
+        dir.dataset.dir = d.name;
+        dir.setAttribute('role', 'button');
+        dir.setAttribute('aria-label', d.label);
+        dir.textContent = d.arrow;
+        el.append(dir);
+      }
+    } else el.textContent = def.label;
     root.append(el);
     elements.set(def.id, el);
 
     const press = (event) => {
       if (isDpad) {
-        const r = el.getBoundingClientRect();
-        const keys = dpadKeys(event.clientX - (r.left + r.width / 2), event.clientY - (r.top + r.height / 2), r.width / 2);
-        held.set(event.pointerId, { names: new Set(keys) });
-        for (const s of el.querySelectorAll('span')) s.classList.toggle('on', keys.includes(s.className.split(' ')[0]));
+        const dir = event.target.closest?.('[data-dir]');
+        if (!dir || !el.contains(dir)) return; // the centre and the corners: nothing, like the 3DS
+        held.set(event.pointerId, { names: new Set([dir.dataset.dir]), el: dir });
+        dir.classList.add('pressed');
       } else {
         const key = def.key.input ? null : def.key;
-        held.set(event.pointerId, { names: new Set(heldNames(def.key, gameInput())), key });
+        held.set(event.pointerId, { names: new Set(heldNames(def.key, gameInput())), key, el });
         if (key) sendKey('keydown', key);
         el.classList.add('pressed');
       }
@@ -404,13 +418,9 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
       if (held.has(event.pointerId)) release(event.pointerId);
       press(event);
     });
-    el.addEventListener('pointermove', (event) => {
-      if (!editing && isDpad && held.has(event.pointerId)) press(event);
-    });
     const up = (event) => {
       if (editing) return;
       release(event.pointerId);
-      if (isDpad) { if (!held.size) for (const s of el.querySelectorAll('span')) s.classList.remove('on'); } else el.classList.remove('pressed');
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
@@ -489,20 +499,27 @@ export function initPcPad({ root, menu = null, getWindow, coarse = matchMedia('(
   }
   const scaleOf = (id) => (id ? layout[orientationOf(innerWidth, innerHeight)]?.[id]?.s ?? 1 : 1);
 
+  // --k of rpgmz.html (the 3DS pad unit, with the safe areas), measured on a probe element
+  const probe = document.createElement('div');
+  probe.className = 'pad-unit';
+  root.append(probe);
+  const unit = () => probe.getBoundingClientRect().width || unitOf(innerWidth, innerHeight);
   function apply() {
     const w = innerWidth, h = innerHeight;
+    const k = unit();
     root.hidden = !visible() && !editing;
     root.classList.toggle('editing', editing);
     for (const [id, el] of elements) {
       const def = definition(id);
-      const p = placeOf(layout, id, w, h, def?.label);
+      const p = placeOf(layout, id, w, h, def?.label, k);
       const chars = Math.max(1, [...(def?.label || '')].length);
       el.hidden = id === DPAD.id && layout.dpadVisible === false && !editing;
       el.classList.toggle('off', id === DPAD.id && layout.dpadVisible === false);
       el.classList.toggle('pill', id !== DPAD.id && p.width > p.height * 1.2);
-      Object.assign(el.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, height: `${p.height}px`,
-        // Long labels shrink to stay on one line inside the button.
-        fontSize: `${Math.round(Math.min(Math.min(p.width, p.height) * 0.27, (p.width * 0.8) / chars))}px` });
+      Object.assign(el.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, height: `${p.height}px` });
+      if (id === DPAD.id) el.style.setProperty('--s', String(p.width / (3 * k))); // the user's size
+      // Long labels shrink to stay on one line inside the button.
+      else el.style.fontSize = `${Math.round(Math.min(Math.min(p.width, p.height) * 0.4, (p.width * 0.8) / chars))}px`;
       el.classList.toggle('selected', editing && id === selected);
     }
     if (menu) {

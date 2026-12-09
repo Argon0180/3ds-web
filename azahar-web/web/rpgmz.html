@@ -63,19 +63,30 @@
   /* virtual buttons (gaemboy3ds-rpgmz-pad.js): the layer lets touches through except on buttons */
   #pad { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
   #pad[hidden] { display: none; }
+  /* The look of the 3DS touch controls (gaemboy3ds-ui.css: #touch-controls button, .dpad button,
+     .face-buttons button, .system-buttons button): --pad / --pad-line / --pad-press, opaque. */
+  #pad { --k: clamp(28px, min((100vw - 124px) / 6,
+    (100dvh - (var(--safe-top) + 12px) - max(6px, var(--safe-bottom)) - (min(100vw, 560px) - 16px) * 1.2 - 66px) / 5.1), 46px); }
+  @media (orientation: landscape) and (max-height: 520px) { #pad { --k: clamp(28px, 8vh, 40px); } }
+  .pad-unit { position: absolute; width: var(--k); height: 0; visibility: hidden; pointer-events: none; }
   .pad-button { position: absolute; pointer-events: auto; touch-action: none; display: grid; place-items: center;
-    border-radius: 50%; background: #ffffff1f; border: 1.5px solid #ffffff38; color: #ffffffcc; font-weight: 700;
-    letter-spacing: 0; white-space: nowrap; box-sizing: border-box; -webkit-user-select: none; user-select: none; }
-  .pad-button.pressed { background: #ffffff55; }
-  .pad-pageup, .pad-pagedown { border-radius: 999px; }
-  .pad-ok { background: #3a7bd94d; border-color: #7aa7ec80; }
-  .dpad { border-radius: 50%; background: #ffffff14; }
-  .dpad span { position: absolute; width: 34%; height: 34%; border-radius: 8px; background: #ffffff2e; }
-  .dpad span.on { background: #ffffff6e; }
-  .dpad .up { left: 33%; top: 4%; } .dpad .down { left: 33%; bottom: 4%; }
-  .dpad .left { top: 33%; left: 4%; } .dpad .right { top: 33%; right: 4%; }
+    border-radius: 50%; background: #2b2c31; border: 1px solid #3c3e44; color: #f2f3f5; font-weight: 650;
+    letter-spacing: 0; white-space: nowrap; box-sizing: border-box; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent; }
+  .pad-button.pressed { background: #4a4d55; }
+  .pad-pageup, .pad-pagedown { border-radius: 999px; font-weight: 600; }
+  /* D-pad: a 3x3 grid of --k cells (times the user's size --s) holding four (--k - 3px) squares */
+  .pad-button.dpad { --s: 1; background: none; border: 0; border-radius: 0;
+    display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); place-items: center; }
+  .dpad .dir { width: calc(100% - 3px * var(--s)); height: calc(100% - 3px * var(--s)); box-sizing: border-box;
+    display: grid; place-items: center; border-radius: calc(9px * var(--s)); background: #2b2c31; border: 1px solid #3c3e44;
+    color: #f2f3f5; font-size: calc(18px * var(--s)); font-weight: 650; line-height: 1; }
+  .dpad .dir.pressed { background: #4a4d55; }
+  .dpad .north { grid-area: 1 / 2; } .dpad .west { grid-area: 2 / 1; }
+  .dpad .east { grid-area: 2 / 3; } .dpad .south { grid-area: 3 / 2; }
   #pad.editing .pad-button { outline: 1.5px dashed #ffd25e99; outline-offset: 2px; cursor: move; }
   #pad.editing .pad-button.selected { outline: 2px solid #ffd25e; background: #ffd25e33; }
+  #pad.editing .pad-button.dpad.selected { background: #ffd25e22; }
   /* below the menu button (safe area + 12 to + 52 px), which can be moved in this mode too */
   #pad-editor { position: fixed; z-index: 4; left: 50%; top: calc(env(safe-area-inset-top) + 60px); transform: translateX(-50%);
     background: #16171bee; border: 1px solid #fff2; border-radius: 14px; padding: 10px 12px; width: min(92vw, 340px);

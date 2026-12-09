@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addButton, buttonsOf, DEFAULT_BUTTONS, DPAD, dpadKeys, heldNames, inputChoices, KEYBOARD_KEYS, loadPcLayout, MAX_BUTTONS,
-  MENU, menuStyle, normalizePcLayout, PC_LAYOUT_KEY, placeOf, removeButton, resetLayout, savePcLayout, updateButton,
+  addButton, buttonsOf, DEFAULT_BUTTONS, DPAD, DPAD_DIRS, heldNames, inputChoices, KEYBOARD_KEYS, loadPcLayout, MAX_BUTTONS,
+  MENU, menuStyle, normalizePcLayout, unitOf, PC_LAYOUT_KEY, placeOf, removeButton, resetLayout, savePcLayout, updateButton,
 } from '../web/gaemboy3ds-rpgmz-pad.js';
 
 const BUTTON_IDS = [DPAD.id, ...DEFAULT_BUTTONS.map((b) => b.id)];
@@ -86,15 +86,49 @@ test('one PC layout for every PC game: nothing in it depends on the game', () =>
   assert.doesNotMatch(storage.getItem(PC_LAYOUT_KEY), /[0-9a-f]{16}|gameId/);
 });
 
-test('D-pad: dead centre, four directions and diagonals', () => {
-  assert.deepEqual(dpadKeys(0, 0, 60), []);
-  assert.deepEqual(dpadKeys(5, 5, 60), []);
-  assert.deepEqual(dpadKeys(50, 0, 60), ['right']);
-  assert.deepEqual(dpadKeys(-50, 3, 60), ['left']);
-  assert.deepEqual(dpadKeys(0, -50, 60), ['up']);
-  assert.deepEqual(dpadKeys(0, 50, 60), ['down']);
-  assert.deepEqual(dpadKeys(40, 40, 60).sort(), ['down', 'right']);
-  assert.deepEqual(dpadKeys(-40, -40, 60).sort(), ['left', 'up']);
+test('D-pad: the 3DS D-pad (four squares in a 3x3 grid of --k, same look, same touch rules)', () => {
+  const css = (file) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8');
+  const ui = css('gaemboy3ds-ui.css');
+  const html = css('index.html');
+  const page = css('rpgmz.html');
+  const padJs = css('gaemboy3ds-rpgmz-pad.js');
+  const touchJs = css('gaemboy3ds-touch.js');
+  // the 3DS side this copies
+  assert.match(html, /<div class="button-cross dpad"[^>]*>\s*<button type="button" class="north" data-button="4" aria-label="上">↑<\/button>\s*<button type="button" class="west" data-button="6" aria-label="左">←<\/button>\s*<button type="button" class="east" data-button="7" aria-label="右">→<\/button>\s*<button type="button" class="south" data-button="5" aria-label="下">↓<\/button>/);
+  assert.match(ui, /\.button-cross \{ display: grid; grid-template: repeat\(3, var\(--k\)\) \/ repeat\(3, var\(--k\)\); place-items: center; \}/);
+  assert.match(ui, /\.dpad button \{ width: calc\(var\(--k\) - 3px\); height: calc\(var\(--k\) - 3px\); border-radius: 9px; font-size: 18px !important; \}/);
+  assert.match(ui, /--pad: #2b2c31;/); assert.match(ui, /--pad-line: #3c3e44;/); assert.match(ui, /--pad-press: #4a4d55;/);
+  assert.match(ui, /--k: clamp\(28px, min\(\(100vw - 124px\) \/ 6,\s+\(var\(--vvh, 100dvh\) - var\(--play-top, max\(10px, var\(--safe-top\)\)\) - max\(6px, var\(--safe-bottom\)\) - \(min\(100vw, 560px\) - 16px\) \* 1\.2 - 66px\) \/ 5\.1\), 46px\);/);
+  assert.match(ui, /@media \(orientation: landscape\) and \(max-height: 520px\) \{[\s\S]*?--k: clamp\(28px, 8vh, 40px\)/);
+  assert.match(touchJs, /element\.setPointerCapture\(event\.pointerId\)/, '3DS: a press stays on its button while sliding');
+  // the PC D-pad
+  assert.deepEqual(DPAD_DIRS.map((d) => [d.cls, d.arrow, d.label, d.name]),
+    [['north', '↑', '上', 'up'], ['west', '←', '左', 'left'], ['east', '→', '右', 'right'], ['south', '↓', '下', 'down']]);
+  assert.match(page, /\.pad-button\.dpad \{[^}]*grid-template: repeat\(3, 1fr\) \/ repeat\(3, 1fr\)/);
+  assert.match(page, /\.dpad \.dir \{ width: calc\(100% - 3px \* var\(--s\)\); height: calc\(100% - 3px \* var\(--s\)\);[^}]*border-radius: calc\(9px \* var\(--s\)\); background: #2b2c31; border: 1px solid #3c3e44;[^}]*font-size: calc\(18px \* var\(--s\)\)/);
+  assert.match(page, /\.dpad \.dir\.pressed \{ background: #4a4d55; \}/);
+  assert.match(page, /#pad \{ --k: clamp\(28px, min\(\(100vw - 124px\) \/ 6,\s+\(100dvh - \(var\(--safe-top\) \+ 12px\) - max\(6px, var\(--safe-bottom\)\) - \(min\(100vw, 560px\) - 16px\) \* 1\.2 - 66px\) \/ 5\.1\), 46px\); \}/);
+  assert.match(page, /@media \(orientation: landscape\) and \(max-height: 520px\) \{ #pad \{ --k: clamp\(28px, 8vh, 40px\); \} \}/);
+  // the other buttons: the 3DS ABXY family (opaque pad colours, 650 weight)
+  assert.match(page, /\.pad-button \{[^}]*background: #2b2c31; border: 1px solid #3c3e44; color: #f2f3f5; font-weight: 650;/);
+  assert.match(page, /\.pad-button\.pressed \{ background: #4a4d55; \}/);
+  // touch rules: the button a touch starts on, kept while sliding; centre/corners do nothing
+  assert.match(padJs, /closest\?\.\('\[data-dir\]'\)/);
+  assert.doesNotMatch(padJs, /pointermove', \(event\) => \{\s*if \(!editing && isDpad/);
+});
+
+test('D-pad size: 3 x --k of the 3DS pad (iPhone 16 portrait and landscape)', () => {
+  assert.equal(Math.round(unitOf(393, 852) * 100) / 100, 44.83); // (393 - 124) / 6
+  assert.equal(Math.round(unitOf(393, 852, { top: 59, bottom: 34 }) * 100) / 100, 44.82); // height-limited with the safe areas
+  assert.equal(Math.round(unitOf(852, 393) * 100) / 100, 31.44); // 8vh
+  assert.equal(unitOf(1024, 768) <= 46, true);
+  const layout = normalizePcLayout(null);
+  assert.equal(Math.round(placeOf(layout, DPAD.id, 393, 852).width), 135); // 3 x 44.83
+  assert.equal(Math.round(placeOf(layout, DPAD.id, 852, 393).width), 94);
+  assert.equal(placeOf(layout, DPAD.id, 852, 393, undefined, 40).width, 120);
+  // the user's size still applies
+  const big = normalizePcLayout({ landscape: { dpad: { x: 0, y: 0, s: 1.5 } } });
+  assert.equal(Math.round(placeOf(big, DPAD.id, 852, 393).width), 141);
 });
 
 test('buttons can be added and removed freely; places follow them', () => {
