@@ -70,6 +70,8 @@ test('server gives the browser part of the game only: no runtime, save/, logs or
   assert.equal(r.asset, 200);
   assert.equal(r.app_page, 200);
   assert.equal(r.app_lan_module, 200);
+  assert.equal(r.plugin_folder, 200, 'a folder of a plugin (dataEx/) is served');
+  assert.equal(r.top_data_file, 200, 'a data file beside index.html is served');
   assert.deepEqual(r.range, [206, '2345', 'bytes 2-5/10']);
   assert.equal(r.range_bad, 416);
   for (const [name, status] of Object.entries(r.blocked)) assert.ok([400, 404].includes(status), `${name}: ${status}`);
@@ -205,9 +207,11 @@ test('home: the PC\'s game list and the token request, and what the user sees wh
     calls.push([String(url), init]);
     return Response.json([{ id: 'tsuma', title: '題名' }, { id: 'BAD ID', title: 'x' }, { id: '0123456789ab', title: 'MV', engine: 'MV', check: true, size: 5 }]);
   };
-  assert.deepEqual(await fetchLanGames('https://192.168.1.10:8765/', 'v1.1.a', ok), { status: 'ok', games: [
-    { id: 'tsuma', title: '題名', engine: 'MZ', check: false }, { id: '0123456789ab', title: 'MV', engine: 'MV', check: true }] });
-  assert.equal(calls[0][0], 'https://192.168.1.10:8765/api/games');
+  const none = { auto: {}, state: '未プレイ', fav: false, tags: [], added: 0, played: 0 };
+  assert.deepEqual(await fetchLanGames('https://192.168.1.10:8765/', 'v1.1.a', ok), { status: 'ok', tags: [], filters: [], games: [
+    { ...none, id: 'tsuma', title: '題名', engine: 'MZ', check: false, auto: { engine: 'MZ' } },
+    { ...none, id: '0123456789ab', title: 'MV', engine: 'MV', check: true, auto: { engine: 'MV' } }] });
+  assert.equal(calls[0][0], 'https://192.168.1.10:8765/api/library', 'a PC answering /api/library too (its list) is asked once');
   assert.equal(calls[0][1].headers.Authorization, 'Bearer v1.1.a');
   assert.deepEqual(await fetchLanGames('https://x/', 't', async () => new Response('', { status: 401 })), { status: 'login' });
   assert.deepEqual(await fetchLanGames('https://x/', 't', async () => { throw new TypeError('Failed to fetch'); }), { status: 'offline' });
@@ -285,4 +289,33 @@ test('Service Worker without a PC connection, or with the PC away: a message, no
   const page = await away('https://app.test/rpgmz-lan/tsuma/index.html');
   assert.equal(page.status, 502);
   assert.match(await page.text(), /PCのサーバーにつながりません/);
+});
+
+test('library: automatic tags, launch test results, play records; the user\'s tags need login, X-LAN-Play and the same site', py, () => {
+  const r = run();
+  assert.deepEqual(r.library_groups, ['engine', 'run', 'lang', 'screen', 'size', 'place', 'source']);
+  assert.deepEqual(r.library_mvfix.auto, { engine: 'MV', run: '要確認', lang: '日本語', screen: '標準', size: '軽い', place: 'roots', source: '不明' },
+    'launch test ok, but plugins need the PC: 要確認');
+  assert.equal(r.library_g1_run, '非対応');
+  assert.deepEqual(r.library_played, { g1: ['プレイ中', true, true], mvfix: ['プレイ中', true, true] }, 'opened games: played time and プレイ中');
+  assert.equal(r.library_before_login, 401);
+  assert.equal(r.meta_no_login, 401);
+  assert.equal(r.meta_no_header, 403);
+  assert.equal(r.meta_other_site, 403);
+  assert.equal(r.meta_public_peer, 403);
+  assert.deepEqual(r.meta_bad, [400, 400, 400, 400, 400, 400, 400]);
+  assert.deepEqual(r.meta_create, [200, { id: 'u1', name: 'RPG' }, [{ id: 'u1', name: 'RPG' }]], 'name trimmed');
+  assert.deepEqual(r.meta_create_same, { id: 'u1', name: 'RPG' }, 'same name: the same tag');
+  assert.deepEqual(r.meta_bulk_tag, [200, ['g1', 'mvfix']]);
+  assert.deepEqual(r.meta_state, [['g1', 'クリア'], ['mvfix', 'クリア']]);
+  assert.deepEqual(r.meta_rename, [200, [{ id: 'u1', name: 'ロールプレイング' }, { id: 'u2', name: '短い' }], 400]);
+  assert.deepEqual(r.meta_filter, [200, { id: 'f1', name: 'MVの短い', keys: ['engine:MV', 'user:u2', 'fav'], q: 'mv', sort: 'title' }]);
+  assert.deepEqual(r.meta_delete_tag, [200, [{ id: 'u1', name: 'ロールプレイング' }], ['engine:MV', 'fav'], ['u1']], 'a deleted tag leaves games and saved filters');
+  assert.deepEqual(r.meta_after, { g1: ['クリア', false, []], mvfix: ['クリア', true, ['u1']] }, 'playing again keeps the state the user chose');
+  assert.deepEqual(r.meta_saved_g1, { state: 'クリア', stateBy: 'user' });
+  assert.deepEqual(r.meta_files, ['library-meta.json', 'library-meta.json.bak']);
+  assert.deepEqual(r.meta_delete_filter, [200, []]);
+  assert.deepEqual(r.meta_from_backup, ['ロールプレイング'], 'a broken file: the copy before');
+  assert.deepEqual(r.meta_failed_write, [[{ id: 'u1', name: 'A' }], []], 'a failed write: the old file, no temporary file');
+  assert.equal(r.roots_unchanged, true);
 });

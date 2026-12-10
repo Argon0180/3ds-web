@@ -7,6 +7,7 @@
 // downloads need a new login.
 import { readyInfo, removeCaches } from './gaemboy3ds-rpgmz.js?v=26';
 import { createLan } from './gaemboy3ds-lan.js?v=26';
+import { createPcLibrary } from './gaemboy3ds-pc-library.js?v=26';
 import { countByPlatform, EMPTY_TEXT, loadPlatform, PLATFORM_LABELS, platformOf, PLATFORMS, savePlatform } from './gaemboy3ds-platform.js?v=26';
 
 const DIR = 'gb3ds-cloud-library';
@@ -45,7 +46,9 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
 
   // PC games of the home network (gaemboy3ds-lan.js): listed in the PC tab, played from the PC.
   // The first check runs after this function has set everything up (render needs it).
-  const lan = createLan({ onChange: () => render() });
+  const lan = createLan({ onChange: () => { render(); pcLib?.refreshSheet(); } });
+  // its tags, search, sort and own tags (gaemboy3ds-pc-library.js)
+  let pcLib = null;
   const lanGames = () => (lan.state.status === 'ok' ? lan.state.games : []);
 
   const status = (text, bad = false) => { ui.status.textContent = text; ui.status.className = bad ? 'bad' : ''; };
@@ -91,22 +94,6 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const lanCards = new Map();
-  function lanCard(game) {
-    const key = `${game.id}|${game.title}|${game.engine}|${game.check}`;
-    let li = lanCards.get(key);
-    if (li) return li;
-    li = el('li', 'game-card');
-    li.title = game.title;
-    li.append(thumb(game), el('div', 'game-name', themeOf(game.title).short),
-      el('span', 'chip lan', `PC · ${game.engine || 'MZ'}${game.check ? ' · 要確認' : ''}`));
-    const actions = el('div', 'card-actions');
-    actions.append(button('遊ぶ（PCから）', () => { location.href = `./rpgmz.html?pc=${encodeURIComponent(game.id)}`; }, false));
-    li.append(actions);
-    if (lanCards.size > 2000) lanCards.clear();
-    lanCards.set(key, li);
-    return li;
-  }
   function thumb(item) {
     const node = el('div', `thumb ${themeOf(item.title).theme}`);
     node.setAttribute('aria-hidden', 'true');
@@ -181,13 +168,20 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
         ui.manage.append(row);
       }
     }
-    // The PC's games (hundreds possible): cards are made once and reused by every render, and only
-    // the first LAN_PAGE are shown until "もっと見る".
-    const pcGames = lanGames();
+    // The PC's games (hundreds possible), as filtered, searched and sorted in the PC tab: cards are
+    // made once and reused by every render, and only the first LAN_PAGE are shown until "もっと見る".
+    if (!pcLib) pcLib = createPcLibrary({ lan, list: ui.list, onChange: () => render(), themeOf, thumb });
     const pcHidden = !!ui.tabs && state.platform !== 'pc';
+    pcLib.paint(!pcHidden && lanGames().length > 0);
+    const pcGames = pcHidden ? [] : pcLib.visible();
     for (const game of pcGames.slice(0, state.lanShown)) {
-      const li = lanCard(game);
+      const li = pcLib.card(game);
       li.hidden = pcHidden;
+      ui.list.append(li);
+    }
+    if (!pcHidden && lanGames().length && !pcGames.length) {
+      const li = el('li', 'game-card lan-more');
+      li.append(el('p', 'list-empty', '条件に合う作品はありません。'));
       ui.list.append(li);
     }
     if (pcGames.length > state.lanShown) {

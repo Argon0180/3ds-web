@@ -86,20 +86,59 @@ async function timed(url, init = {}, timeoutMs = 6000) {
   }
 }
 
-// GET <base>api/games → { status: 'ok', games } | { status: 'login' } | { status: 'offline' }
+const AUTO_GROUPS = ['engine', 'run', 'lang', 'screen', 'size', 'place', 'source'];
+const STATES = ['未プレイ', 'プレイ中', 'クリア'];
+const text = (v, n = 80) => String(v ?? '').slice(0, n);
+// One game of the PC's list, cleaned (the PC is trusted only as far as shapes and lengths go).
+export function cleanLanGame(g) {
+  const auto = {};
+  for (const k of AUTO_GROUPS) if (g.auto && g.auto[k] != null) auto[k] = text(g.auto[k], 40);
+  if (!auto.engine) auto.engine = g.engine === 'MV' ? 'MV' : 'MZ';
+  return {
+    id: g.id, title: text(g.title || g.id, 200), engine: g.engine === 'MV' ? 'MV' : 'MZ', check: g.check === true, auto,
+    state: STATES.includes(g.state) ? g.state : '未プレイ', fav: g.fav === true,
+    tags: Array.isArray(g.tags) ? g.tags.filter((t) => typeof t === 'string').slice(0, 200) : [],
+    added: Number(g.added) || 0, played: Number(g.played) || 0,
+  };
+}
+export function cleanLanLibrary(data) {
+  const list = Array.isArray(data) ? data : Array.isArray(data?.games) ? data.games : [];
+  const games = list.filter((g) => g && LAN_ID_RE.test(g.id)).map(cleanLanGame);
+  const tags = (Array.isArray(data?.tags) ? data.tags : []).filter((t) => t && /^u\d{1,6}$/.test(t.id)).map((t) => ({ id: t.id, name: text(t.name, 30) }));
+  const filters = (Array.isArray(data?.filters) ? data.filters : []).filter((f) => f && /^f\d{1,6}$/.test(f.id))
+    .map((f) => ({ id: f.id, name: text(f.name, 30), keys: (Array.isArray(f.keys) ? f.keys : []).map((k) => text(k, 60)), q: text(f.q), sort: text(f.sort, 10) }));
+  return { games, tags, filters };
+}
+
+// GET <base>api/library (older PCs: api/games) → { status: 'ok', games, tags, filters } | { status: 'login' } | { status: 'offline' }
 export async function fetchLanGames(base, token, fetcher = timed) {
   let res;
+  const get = (name) => fetcher(new URL(name, base), { headers: { Authorization: `Bearer ${token}` } });
   try {
-    res = await fetcher(new URL('api/games', base), { headers: { Authorization: `Bearer ${token}` } });
+    res = await get('api/library');
+    if (res.status === 404) res = await get('api/games');
   } catch { return { status: 'offline' }; }
   if (res.status === 401) return { status: 'login' };
   if (!res.ok) return { status: 'offline' };
   try {
-    const list = await res.json();
-    const games = (Array.isArray(list) ? list : [])
-      .filter((g) => g && LAN_ID_RE.test(g.id))
-      .map((g) => ({ id: g.id, title: String(g.title || g.id).slice(0, 200), engine: g.engine === 'MV' ? 'MV' : 'MZ', check: g.check === true }));
-    return { status: 'ok', games };
+    return { status: 'ok', ...cleanLanLibrary(await res.json()) };
+  } catch { return { status: 'offline' }; }
+}
+
+// POST <base>api/meta {op, ...}: the user's tags, states and saved filters, kept by the PC.
+// → { status: 'ok', games, tags, filters, result } | { status: 'login' | 'bad' | 'offline' }
+export async function postLanMeta(base, token, op, fetcher = timed) {
+  let res;
+  try {
+    res = await fetcher(new URL('api/meta', base), { method: 'POST', body: JSON.stringify(op),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-LAN-Play': '1' } });
+  } catch { return { status: 'offline' }; }
+  if (res.status === 401) return { status: 'login' };
+  if (res.status === 400) return { status: 'bad' };
+  if (!res.ok) return { status: 'offline' };
+  try {
+    const data = await res.json();
+    return { status: 'ok', ...cleanLanLibrary(data), result: data.result ?? null };
   } catch { return { status: 'offline' }; }
 }
 
@@ -121,7 +160,7 @@ export async function requestLanToken(base, passphrase, fetcher = timed) {
 // Home screen part. onChange() is called whenever the list or the status changes.
 export function createLan({ onChange = () => {}, storage = globalThis.localStorage } = {}) {
   const $ = (id) => document.getElementById(id);
-  const state = { status: 'unset', games: [], address: loadLanAddress(storage) };
+  const state = { status: 'unset', games: [], tags: [], filters: [], address: loadLanAddress(storage) };
   const box = $('lan-play');
   const form = $('lan-form');
   const shown = (address) => address.replace(/^https:\/\/|\/$/g, '');
@@ -167,7 +206,7 @@ export function createLan({ onChange = () => {}, storage = globalThis.localStora
       await syncWorkerConfig(null).catch(() => {});
     }
     if (result.status === 'ok') await syncWorkerConfig(token).catch(() => {});
-    return set({ status: result.status, games: result.games || [] });
+    return set({ status: result.status, games: result.games || [], tags: result.tags || [], filters: result.filters || [] });
   }
 
   if (box) {
@@ -215,5 +254,13 @@ export function createLan({ onChange = () => {}, storage = globalThis.localStora
   }
   paint();
   Promise.resolve().then(refresh); // after the caller has stored the returned object
-  return { state, refresh };
+  // A change of tags / state / saved filters: the PC answers with the whole list.
+  async function meta(op) {
+    const token = state.address && loadLanToken(state.address, storage);
+    if (!token) return { status: 'login' };
+    const r = await postLanMeta(state.address, token.token, op);
+    if (r.status === 'ok') set({ games: r.games, tags: r.tags, filters: r.filters });
+    return r;
+  }
+  return { state, refresh, meta };
 }

@@ -92,6 +92,15 @@ CA_DAYS = 3650
 SERVER_DAYS = 397  # iOS accepts at most 825 days for certificates of a CA added by the user
 RENEW_DAYS = 30
 GAME_DIRS = ('audio', 'css', 'data', 'effects', 'fonts', 'icon', 'img', 'js', 'movies')
+# Folders of the game folder never served (saves, the PC runtime, version control); other folders
+# are: plugins read folders of their own (dataEx/, live2d/, ...). Files beside index.html are not.
+PRIVATE_DIRS = {'save', 'saves', 'www', 'node_modules', 'locales', 'swiftshader', 'pnacl', 'gameupdate',
+                '$recycle.bin', 'system volume information'}
+# Files beside index.html some games read (game_messages.csv, ...): data and assets only, never the
+# runtime (exe, dll, pak), package.json, logs or saves.
+TOP_FILE_EXTS = {'.csv', '.json', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ttf', '.otf', '.woff', '.woff2',
+                 '.ogg', '.m4a', '.css', '.js'}
+TOP_FILE_DENY = {'package.json', 'package-lock.json'}
 APP_FILES = ('rpgmz.html', 'gaemboy3ds-rpgmz-page.js', 'gaemboy3ds-rpgmz.js', 'gaemboy3ds-rpgmz-pad.js', 'gaemboy3ds-lan.js')
 ID_RE = re.compile(r'^[a-z0-9_.-]{1,32}$')
 SAVE_NAME_RE = re.compile(r'^(file(?:0|[1-9]\d{0,2})|global|config)$')
@@ -234,7 +243,10 @@ def safe_game_path(root, rel):
     if any(p in ('', '.', '..') for p in parts):
         return None
     first = parts[0].lower()
-    if not ((len(parts) == 1 and first == 'index.html') or (len(parts) > 1 and first in GAME_DIRS)):
+    folder_ok = first in GAME_DIRS or (first not in PRIVATE_DIRS and not first.startswith(('.', '_', '$')))
+    top_ok = first == 'index.html' or (first not in TOP_FILE_DENY and not first.startswith('.')
+                                         and os.path.splitext(first)[1] in TOP_FILE_EXTS)
+    if not ((len(parts) == 1 and top_ok) or (len(parts) > 1 and folder_ok)):
         return None
     root = Path(root).resolve()
     target = (root / Path(*parts)).resolve()
@@ -320,10 +332,16 @@ class Config:
         self.scan_depth = max(1, min(12, int(data.get('scanDepth', rpgmaker_scan.MAX_DEPTH))))
         self.scan_cache = (base / data.get('scanCache', 'games-cache.json')).resolve()
         self.vorbis_decoder = (base / data['vorbisDecoder']).resolve() if data.get('vorbisDecoder') else None
+        self.meta_file = (base / data.get('metaFile', 'library-meta.json')).resolve()
+        self.smoke_file = (base / data.get('smokeFile', 'smoke-results.json')).resolve()
+        self.auto_rescan = bool(data.get('autoRescan', True))
+        self.record_play = bool(data.get('recordPlay', True))
         key_file = self.path.parent / 'session.key'
         if not key_file.exists():
             key_file.write_text(secrets.token_hex(32), encoding='ascii')
         self.key = bytes.fromhex(key_file.read_text(encoding='ascii').strip())
+        self.meta = Meta(self.meta_file)
+        self.smoke = Smoke(self.smoke_file)
         self.library = Library(self)
 
 
@@ -341,6 +359,7 @@ class Library:
             except ValueError:
                 pass
         self.games = self._merge(self.scan)
+        config.meta.note_added(sorted(self.games))
 
     def _merge(self, scan):
         games = dict(self.config.fixed)
@@ -364,6 +383,18 @@ class Library:
 
     def get(self, gid):
         return self.games.get(gid)
+
+    def entry(self, g):
+        """One game of /api/library: the summary, its automatic tags and what the user keeps."""
+        return {'id': g['id'], 'title': g['title'], 'engine': g['engine'], 'check': bool(g.get('check')),
+                'auto': rpgmaker_scan.auto_tags(g, self.config.smoke.get(g['id']), self.config.game_roots),
+                **self.config.meta.view(g['id'])}
+
+    def library(self):
+        meta = self.config.meta.data
+        return {'games': [self.entry(g) for g in sorted(self.games.values(), key=lambda g: g['title'])],
+                'tags': [dict(t) for t in meta['tags']], 'filters': [dict(f) for f in meta['filters']],
+                'groups': list(rpgmaker_scan.TAG_GROUPS), 'scannedAt': self.scan.get('stats', {}).get('scannedAt', '')}
 
     def summary(self):
         """The list for the app: short, so that hundreds of games stay small."""
@@ -392,6 +423,7 @@ class Library:
             scan = rpgmaker_scan.scan(self.config.game_roots, self.config.scan_depth, cache=self.scan)
             self.scan = scan
             self.games = self._merge(scan)
+            self.config.meta.note_added(sorted(self.games))
             self.config.scan_cache.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.config.scan_cache.with_name(self.config.scan_cache.name + '.tmp')
             tmp.write_text(json.dumps(scan, ensure_ascii=False), encoding='utf-8')
@@ -401,7 +433,7 @@ class Library:
             self.scanning = False
 
     def rescan_later(self):
-        if not self.config.game_roots or self.scanning:
+        if not self.config.game_roots or self.scanning or not self.config.auto_rescan:
             return False
         threading.Thread(target=self.rescan, daemon=True).start()
         return True
@@ -416,6 +448,205 @@ class Library:
                 if f.is_file():
                     return f
         return None
+
+
+STATES = ('未プレイ', 'プレイ中', 'クリア')
+TAG_NAME_MAX = 30
+MAX_TAGS = 200
+MAX_FILTERS = 50
+FILTER_KEY_RE = re.compile(r'^(?:(?:engine|run|lang|screen|size|place|source|state):[^:]{1,40}|fav|user:u\d{1,6})$')
+SORTS = ('played', 'added', 'title')
+
+
+class Meta:
+    """What the user keeps about the games (work/lan-play/library-meta.json, outside git):
+    {"version": 1, "tags": [{"id": "u1", "name": "RPG"}], "nextTag": 2,
+     "games": {"<id>": {"state": "プレイ中", "stateBy": "auto" | "user", "fav": true, "tags": ["u1"],
+                        "added": <unix s>, "played": <unix s>}},
+     "filters": [{"id": "f1", "name": "...", "keys": ["engine:MV", "user:u1"], "q": "", "sort": "played"}]}
+    Written whole to a temporary file and then renamed over the old one (a failed write leaves the
+    old file); the version before is kept as library-meta.json.bak."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.data = self._read()
+
+    def _read(self):
+        for f in (self.path, self.path.with_name(self.path.name + '.bak')):
+            try:
+                data = json.loads(f.read_text(encoding='utf-8'))
+                if isinstance(data, dict) and isinstance(data.get('games'), dict):
+                    data.setdefault('tags', [])
+                    data.setdefault('filters', [])
+                    data.setdefault('nextTag', 1 + max([int(t['id'][1:]) for t in data['tags']] or [0]))
+                    return data
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return {'version': 1, 'tags': [], 'nextTag': 1, 'games': {}, 'filters': []}
+
+    def _write(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(f'.{self.path.name}.{secrets.token_hex(4)}.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(self.data, ensure_ascii=False, indent=1))
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            if self.path.exists():
+                shutil.copyfile(self.path, self.path.with_name(self.path.name + '.bak'))
+            os.replace(tmp, self.path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def game(self, gid):
+        return self.data['games'].get(gid, {})
+
+    def tag_ids(self):
+        return {t['id'] for t in self.data['tags']}
+
+    def view(self, gid):
+        """state (未プレイ until first played), fav, tags, added, played of one game."""
+        g = self.game(gid)
+        state = g.get('state') if g.get('state') in STATES else ('プレイ中' if g.get('played') else '未プレイ')
+        tags = self.tag_ids()
+        return {'state': state, 'fav': bool(g.get('fav')), 'tags': [t for t in g.get('tags', []) if t in tags],
+                'added': g.get('added', 0), 'played': g.get('played', 0)}
+
+    def note_added(self, ids, now=None):
+        """Remembers when a game was first seen ("追加した順")."""
+        now = int(now or time.time())
+        with self.lock:
+            new = [i for i in ids if not self.game(i).get('added')]
+            for i in new:
+                self.data['games'].setdefault(i, {})['added'] = now
+            if new:
+                self._write()
+        return len(new)
+
+    def played(self, gid, now=None):
+        """A game was started: the time, and プレイ中 unless the user chose a state."""
+        with self.lock:
+            g = self.data['games'].setdefault(gid, {})
+            g['played'] = int(now or time.time())
+            if g.get('stateBy') != 'user':
+                g['state'], g['stateBy'] = 'プレイ中', 'auto'
+            self._write()
+
+    def apply(self, op, known):
+        """One change from the app; raises ValueError for a bad request. known(id) -> bool."""
+        if not isinstance(op, dict):
+            raise ValueError('bad request')
+        kind = op.get('op')
+        ids = op.get('ids', [])
+        if kind in ('state', 'fav', 'tag'):
+            if not isinstance(ids, list) or not 1 <= len(ids) <= 1000 or not all(isinstance(i, str) and known(i) for i in ids):
+                raise ValueError('unknown game')
+        with self.lock:
+            games, tags = self.data['games'], self.data['tags']
+            result = None
+            if kind == 'state':
+                if op.get('state') not in STATES:
+                    raise ValueError('bad state')
+                for i in ids:
+                    games.setdefault(i, {}).update(state=op['state'], stateBy='user')
+            elif kind == 'fav':
+                for i in ids:
+                    games.setdefault(i, {})['fav'] = bool(op.get('on'))
+            elif kind == 'tag':
+                tag = op.get('tag')
+                if tag not in self.tag_ids():
+                    raise ValueError('unknown tag')
+                for i in ids:
+                    own = games.setdefault(i, {}).setdefault('tags', [])
+                    if op.get('on') and tag not in own:
+                        own.append(tag)
+                    elif not op.get('on') and tag in own:
+                        own.remove(tag)
+            elif kind == 'createTag':
+                name = self._name(op.get('name'))
+                same = next((t for t in tags if t['name'] == name), None)
+                if same:
+                    result = same
+                else:
+                    if len(tags) >= MAX_TAGS:
+                        raise ValueError('too many tags')
+                    result = {'id': f'u{self.data["nextTag"]}', 'name': name}
+                    self.data['nextTag'] += 1
+                    tags.append(result)
+            elif kind == 'renameTag':
+                t = next((t for t in tags if t['id'] == op.get('tag')), None)
+                if not t:
+                    raise ValueError('unknown tag')
+                name = self._name(op.get('name'))
+                if any(o['name'] == name and o is not t for o in tags):
+                    raise ValueError('same name')
+                t['name'] = name
+            elif kind == 'deleteTag':
+                tag = op.get('tag')
+                if tag not in self.tag_ids():
+                    raise ValueError('unknown tag')
+                tags[:] = [t for t in tags if t['id'] != tag]
+                for g in games.values():
+                    if tag in g.get('tags', []):
+                        g['tags'].remove(tag)
+                for f in self.data['filters']:
+                    f['keys'] = [k for k in f['keys'] if k != f'user:{tag}']
+            elif kind == 'saveFilter':
+                name = self._name(op.get('name'))
+                keys = op.get('keys', [])
+                if not isinstance(keys, list) or len(keys) > 40 or not all(isinstance(k, str) and FILTER_KEY_RE.match(k) for k in keys):
+                    raise ValueError('bad filter')
+                q = str(op.get('q') or '')[:80]
+                sort = op.get('sort') if op.get('sort') in SORTS else 'played'
+                filters = self.data['filters']
+                old = next((f for f in filters if f['name'] == name), None)
+                if old:
+                    old.update(keys=keys, q=q, sort=sort)
+                    result = old
+                else:
+                    if len(filters) >= MAX_FILTERS:
+                        raise ValueError('too many filters')
+                    n = 1 + max([int(f['id'][1:]) for f in filters] or [0])
+                    result = {'id': f'f{n}', 'name': name, 'keys': keys, 'q': q, 'sort': sort}
+                    filters.append(result)
+            elif kind == 'deleteFilter':
+                self.data['filters'] = [f for f in self.data['filters'] if f['id'] != op.get('id')]
+            else:
+                raise ValueError('unknown op')
+            self._write()
+            return result
+
+    @staticmethod
+    def _name(name):
+        name = ' '.join(str(name or '').split())
+        if not 1 <= len(name) <= TAG_NAME_MAX:
+            raise ValueError('bad name')
+        return name
+
+
+class Smoke:
+    """Results of the launch test (scripts/lan-play-smoke.mjs), read again when the file changes:
+    {"version": 1, "results": {"<id>": {"status": "ok" | "check" | "fail", "reason": "...", "scene": "...", "at": ...}}}"""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.stamp = None
+        self.results = {}
+
+    def get(self, gid):
+        try:
+            stamp = self.path.stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        if stamp != self.stamp:
+            self.stamp = stamp
+            try:
+                self.results = json.loads(self.path.read_text(encoding='utf-8')).get('results', {}) if stamp else {}
+            except (OSError, ValueError, AttributeError):
+                self.results = {}
+        return self.results.get(gid)
 
 
 class Saves:
@@ -803,6 +1034,8 @@ class Handler(BaseHTTPRequestHandler):
             if not target:
                 return self.send(404, 'ありません。')
             if m.group(2).lower() == 'index.html':
+                if self.config.record_play and self.command == 'GET':
+                    self.config.meta.played(game['id'])  # 最近遊んだ順, and プレイ中 the first time
                 text = target.read_text(encoding='utf-8', errors='replace')
                 return self.send(200, inject(text, game_shim(game)), 'text/html; charset=utf-8')
             return self.send_file(target)
@@ -813,6 +1046,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, detail) if detail else self.send(404, 'ありません。')
         if path == '/api/scan':
             return self.json(200, self.config.library.status())
+        if path == '/api/library':
+            return self.json(200, self.config.library.library())
         return self.send(404, 'ありません。')
 
     def do_POST(self):
@@ -832,6 +1067,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(401, {'error': '合言葉が違います。'})
             token = make_session(self.config.key)
             return self.json(200, {'token': token, 'expires': int(token.split('.')[1])})
+        if path == '/api/meta':
+            # tags, states and saved filters of the user (library-meta.json): like saves, a write
+            if not self.logged_in():
+                return self.send(401, 'ログインが必要です。')
+            if not self.write_allowed():
+                return self.send(403, '拒否しました。')
+            try:
+                op = json.loads((self.read_body(65536) or b'{}').decode('utf-8'))
+                result = self.config.meta.apply(op, lambda i: self.config.library.get(i) is not None)
+            except (ValueError, UnicodeDecodeError) as e:
+                return self.json(400, {'error': str(e)})
+            return self.json(200, {**self.config.library.library(), 'result': result})
         if path == '/api/rescan':
             if not self.logged_in():
                 return self.send(401, 'ログインが必要です。')

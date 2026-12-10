@@ -38,7 +38,7 @@ def main(deploy, core, library=None):
         p in {'azahar-web/scripts/make-save-zip.py', 'azahar-web/scripts/make-library.py',
                                                   'azahar-web/scripts/make-rpgmz-package.py',
                                                   'azahar-web/scripts/lan-play-server.py', 'azahar-web/scripts/lan-play-server.cmd',
-                                                  'azahar-web/scripts/rpgmaker_scan.py'}
+                                                  'azahar-web/scripts/rpgmaker_scan.py', 'azahar-web/scripts/lan-play-smoke.mjs'}
     bad = [p for p in git('diff', '--name-only', core, 'HEAD').splitlines() if not allowed(p)]
     if bad:
         raise SystemExit(f'core/build inputs changed since {core}, rebuild WASM instead: {bad}')

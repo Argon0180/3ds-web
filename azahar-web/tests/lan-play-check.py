@@ -27,7 +27,7 @@ for rel, data in {
     'index.html': '<!DOCTYPE html><html><head><title>t</title></head><body><script src="js/main.js"></script></body></html>',
     'js/main.js': '// main', 'js/rmmz_core.js': '// core', 'data/System.json': '{}', 'audio/se/beep.ogg': '0123456789',
     'Game.exe': 'MZ', 'nw.dll': 'x', 'save/file1.rmmzsave': 'ORIGINAL-1', 'save/global.rmmzsave': 'ORIGINAL-G',
-    'save/notes.txt': 'not a save', 'debug.log': 'log', 'package.json': '{}',
+    'save/notes.txt': 'not a save', 'dataEx/Particles.json': '{}', 'game_messages.csv': 'a,b', 'resources.pak': 'x', 'credits.html': 'x', '.git/config': 'x', 'locales/ja.pak': 'x', 'debug.log': 'log', 'package.json': '{}',
 }.items():
     (game / rel).parent.mkdir(parents=True, exist_ok=True)
     (game / rel).write_text(data, encoding='utf-8', newline='')
@@ -139,6 +139,8 @@ index = req('GET', '/games/g1/index.html')
 result['index'] = index['status']
 result['index_has_shim'] = 'StorageManager' in index['body'] and "'__lan/saves/'" in index['body']
 result['asset'] = req('GET', '/games/g1/js/main.js')['status']
+result['plugin_folder'] = req('GET', '/games/g1/dataEx/Particles.json')['status']  # a folder of a plugin
+result['top_data_file'] = req('GET', '/games/g1/game_messages.csv')['status']  # beside index.html
 result['app_page'] = req('GET', '/app/rpgmz.html')['status']
 result['app_lan_module'] = req('GET', '/app/gaemboy3ds-lan.js')['status']
 rng = req('GET', '/games/g1/audio/se/beep.ogg', headers={'Range': 'bytes=2-5'})
@@ -151,7 +153,7 @@ paths = {
     'dotdot_double_encoded': '/games/g1/js/%252e%252e/secret.txt', 'backslash': '/games/g1/js/..%5c..%5csecret.txt',
     'absolute': '/games/g1/%2Fetc%2Fpasswd', 'drive': '/games/g1/C:/Windows/win.ini', 'save_via_js': '/games/g1/js/../save/file1.rmmzsave',
     'unknown_game': '/games/zz/index.html', 'app_other_file': '/app/../scripts/lan-play-server.py', 'app_unlisted': '/app/index.html',
-    'nul': '/games/g1/js/main.js%00.png', 'save_api_traversal': '/games/g1/__lan/saves/..%2f..%2fsave%2ffile1',
+    'nul': '/games/g1/js/main.js%00.png', 'git_dir': '/games/g1/.git/config', 'pak': '/games/g1/resources.pak', 'credits_html': '/games/g1/credits.html', 'save_dir_upper': '/games/g1/SAVE/file1.rmmzsave', 'locales': '/games/g1/locales/ja.pak', 'save_api_traversal': '/games/g1/__lan/saves/..%2f..%2fsave%2ffile1',
 }
 result['blocked'] = {k: req('GET', p)['status'] for k, p in paths.items()}
 # saves: first start copies save/*.rmmzsave once; writes go to the dedicated folder only
@@ -242,6 +244,73 @@ result['mv_save_put'] = req('PUT', '/games/mvfix/__lan/saves/file2', 'MV-NEW-2',
 result['mv2_save_list'] = json.loads(req('GET', f'/games/{mv2_id}/__lan/saves/', headers=bearer)['body'])
 result['mv_save_files'] = sorted(p.name for p in (work / 'saves' / 'mvfix').iterdir())
 result['mv_hashed_id_dropped'] = lan.rpgmaker_scan.game_id(roots / 'A' / 'MVgame') not in config.library.games
+# library: automatic tags, the user's tags / states / saved filters (library-meta.json), launch test results
+(work / 'lan' / 'smoke-results.json').write_text(json.dumps({'version': 1, 'results': {'mvfix': {'status': 'ok'}, 'g1': {'status': 'fail', 'reason': 'x'}}}), encoding='utf-8')
+lib = json.loads(req('GET', '/api/library', headers=bearer)['body'])
+by = {g['id']: g for g in lib['games']}
+result['library_groups'] = lib['groups']
+result['library_mvfix'] = {k: by['mvfix'][k] for k in ('auto', 'state', 'fav', 'tags')}
+result['library_played'] = {i: [by[i]['state'], by[i]['played'] > 0, by[i]['added'] > 0] for i in ('g1', 'mvfix')}
+result['library_g1_run'] = by['g1']['auto']['run']
+result['library_before_login'] = req('GET', '/api/library', auth=False)['status']
+jw = {**bearer, 'X-LAN-Play': '1', 'Content-Type': 'application/json'}
+
+
+def meta(op, headers=None):
+    r = req('POST', '/api/meta', json.dumps(op, ensure_ascii=False), headers=jw if headers is None else headers)
+    return r['status'], (json.loads(r['body']) if r['status'] == 200 else None)
+
+
+result['meta_no_login'] = req('POST', '/api/meta', '{"op":"fav","ids":["g1"],"on":true}', auth=False, headers={'X-LAN-Play': '1', 'Content-Type': 'application/json'})['status']
+result['meta_no_header'] = meta({'op': 'fav', 'ids': ['g1'], 'on': True}, headers={**bearer, 'Content-Type': 'application/json'})[0]
+result['meta_other_site'] = meta({'op': 'fav', 'ids': ['g1'], 'on': True}, headers={**jw, 'Origin': 'https://evil.example.com'})[0]
+result['meta_public_peer'] = req('POST', '/api/meta', '{"op":"fav","ids":["g1"],"on":true}', peer='203.0.113.9', headers=jw)['status']
+result['meta_bad'] = [meta(o)[0] for o in ({'op': 'state', 'ids': ['g1'], 'state': '削除'}, {'op': 'state', 'ids': ['nope'], 'state': 'クリア'},
+                                           {'op': 'tag', 'ids': ['g1'], 'tag': 'u99', 'on': True}, {'op': 'createTag', 'name': 'x' * 31},
+                                           {'op': 'saveFilter', 'name': 'f', 'keys': ['evil:<script>']}, {'op': 'nuke'}, [1])]
+meta_file = work / 'lan' / 'library-meta.json'
+result['meta_file_before_ops'] = meta_file.is_file()
+st, r1 = meta({'op': 'createTag', 'name': '  RPG  '})
+result['meta_create'] = [st, r1['result'], r1['tags']]
+result['meta_create_same'] = meta({'op': 'createTag', 'name': 'RPG'})[1]['result']
+tag2 = meta({'op': 'createTag', 'name': '短い'})[1]['result']['id']
+st, r = meta({'op': 'tag', 'ids': ['g1', 'mvfix'], 'tag': 'u1', 'on': True})
+result['meta_bulk_tag'] = [st, sorted(g['id'] for g in r['games'] if 'u1' in g['tags'])]
+meta({'op': 'tag', 'ids': ['mvfix'], 'tag': tag2, 'on': True})
+meta({'op': 'tag', 'ids': ['g1'], 'tag': 'u1', 'on': False})
+st, r = meta({'op': 'state', 'ids': ['g1', 'mvfix'], 'state': 'クリア'})
+result['meta_state'] = sorted((g['id'], g['state']) for g in r['games'] if g['id'] in ('g1', 'mvfix'))
+meta({'op': 'fav', 'ids': ['mvfix'], 'on': True})
+req('GET', '/games/g1/index.html', headers=bearer)  # played again: the state the user chose stays
+st, r = meta({'op': 'renameTag', 'tag': 'u1', 'name': 'ロールプレイング'})
+result['meta_rename'] = [st, r['tags'], meta({'op': 'renameTag', 'tag': 'u1', 'name': '短い'})[0]]
+st, r = meta({'op': 'saveFilter', 'name': 'MVの短い', 'keys': ['engine:MV', f'user:{tag2}', 'fav'], 'q': 'mv', 'sort': 'title'})
+result['meta_filter'] = [st, r['result']]
+st, r = meta({'op': 'deleteTag', 'tag': tag2})
+result['meta_delete_tag'] = [st, r['tags'], r['filters'][0]['keys'], [g['tags'] for g in r['games'] if g['id'] == 'mvfix'][0]]
+lib = json.loads(req('GET', '/api/library', headers=bearer)['body'])
+by = {g['id']: g for g in lib['games']}
+result['meta_after'] = {i: [by[i]['state'], by[i]['fav'], by[i]['tags']] for i in ('g1', 'mvfix')}
+result['meta_files'] = sorted(f.name for f in meta_file.parent.iterdir() if f.name.startswith(('library-meta', '.library-meta')))
+saved = json.loads(meta_file.read_text(encoding='utf-8'))
+result['meta_saved_g1'] = {k: saved['games']['g1'].get(k) for k in ('state', 'stateBy')}
+st, r = meta({'op': 'deleteFilter', 'id': 'f1'})
+result['meta_delete_filter'] = [st, r['filters']]
+# a broken file falls back to the copy before; a failed write leaves the file as it was
+meta_file.write_text('{broken', encoding='utf-8')
+result['meta_from_backup'] = sorted(t['name'] for t in lan.Meta(meta_file).data['tags'])
+good = meta_file.with_name('good.json')
+good.write_text('{"version":1,"tags":[{"id":"u1","name":"A"}],"games":{},"filters":[]}', encoding='utf-8')
+m = lan.Meta(good)
+real_replace = lan.os.replace
+lan.os.replace = lambda *a: (_ for _ in ()).throw(OSError('disk full'))
+try:
+    m.apply({'op': 'createTag', 'name': 'B'}, lambda i: True)
+    result['meta_failed_write'] = 'no error'
+except OSError:
+    result['meta_failed_write'] = [json.loads(good.read_text(encoding='utf-8'))['tags'], sorted(f.name for f in good.parent.glob('.good.json.*.tmp'))]  # no temporary file left
+finally:
+    lan.os.replace = real_replace
 result['roots_unchanged'] = digest(roots) == before_roots
 
 saves = work / 'saves' / 'g1'

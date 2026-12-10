@@ -305,6 +305,69 @@ def scan(parents, max_depth=MAX_DEPTH, cache=None):
     return {'version': SCAN_VERSION, 'games': games, 'stats': stats}
 
 
+# ---------------------------------------------------------------- automatic tags
+LANGUAGES = {'ja': '日本語', 'en': '英語', 'zh': '中国語', 'ko': '韓国語'}
+LIGHT_BYTES = 600 * 1024 * 1024    # 軽い: up to 600 MB (about the lightest quarter of the games)
+HEAVY_BYTES = 1536 * 1024 * 1024   # 重い: from 1.5 GB (about the heaviest quarter)
+TAG_GROUPS = ('engine', 'run', 'lang', 'screen', 'size', 'place', 'source')
+RUN_LABELS = {'ok': '遊べる', 'check': '要確認', 'fail': '非対応'}
+
+
+def source_of(rel_path):
+    """入手 from the folder names: 無料 / 購入 / 不明."""
+    parts = [p.lower() for p in re.split(r'[\\/]', str(rel_path or ''))]
+    if any('無料' in p or 'free' == p for p in parts):
+        return '無料'
+    if any(k in p for p in parts for k in ('買ったやつ', '購入', '買った', 'purchased')):
+        return '購入'
+    return '不明'
+
+
+def screen_of(screen):
+    try:
+        w, h = int(screen[0]), int(screen[1])
+    except (TypeError, ValueError, IndexError):
+        return '標準'
+    if h > w:
+        return '縦長'
+    return 'ワイド' if w / h >= 1.6 else '標準'
+
+
+def size_of(size):
+    if not size:
+        return '不明'
+    return '軽い' if size <= LIGHT_BYTES else '重い' if size >= HEAVY_BYTES else '普通'
+
+
+def run_of(game, smoke=None):
+    """動作: the launch test (lan-play-smoke.mjs); a game needing the PC without checking first is 要確認."""
+    status = (smoke or {}).get('status')
+    if status == 'fail':
+        return '非対応'
+    if status == 'check' or (status == 'ok' and game.get('check')):
+        return '要確認'
+    if status == 'ok':
+        return '遊べる'
+    return '未テスト'
+
+
+def auto_tags(game, smoke=None, roots=()):
+    """{group: value} for the filters of the app (group names in TAG_GROUPS)."""
+    place = Path(str(game.get('parent') or '')).name
+    if not place:
+        path = os.path.normcase(str(game.get('path') or ''))
+        place = next((Path(r).name for r in roots if path.startswith(os.path.normcase(str(r)) + os.sep)), 'その他')
+    return {
+        'engine': game.get('engine') or 'MZ',
+        'run': run_of(game, smoke),
+        'lang': LANGUAGES.get(game.get('language') or '', 'その他' if game.get('language') else '不明'),
+        'screen': screen_of(game.get('screen')),
+        'size': size_of(game.get('size')),
+        'place': place,
+        'source': source_of(game.get('relPath') or game.get('path')),
+    }
+
+
 if __name__ == '__main__':
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
