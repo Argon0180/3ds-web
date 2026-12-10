@@ -32,11 +32,34 @@ for rel, data in {
     (game / rel).parent.mkdir(parents=True, exist_ok=True)
     (game / rel).write_text(data, encoding='utf-8', newline='')
 (work / 'secret.txt').write_text('outside', encoding='utf-8')
+# parent folders searched for games ("gameRoots"): MV with www/ (listed in "games" too), MV without
+# www/ and an identical copy of it, MZ, a game deeper than "scanDepth", runtimes and archives
+MV_HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>mv</title></head><body><script src="js/rpg_core.js"></script></body></html>'
+PLUGINS = 'var $plugins =\n[{"name":"NeedsPc","status":true,"parameters":{}},{"name":"Guarded","status":true,"parameters":{}},{"name":"Off","status":false,"parameters":{}}];\n'
+roots = work / 'roots'
+mv2 = {'index.html': MV_HTML, 'js/rpg_core.js': '// mv core', 'js/plugins.js': 'var $plugins = [];',
+       'data/System.json': '{"gameTitle":"MV Two","locale":"en_US"}', 'audio/se/a.ogg': 'OggS'}
+for rel, data in {
+    'A/MVgame/Game.exe': 'MV', 'A/MVgame/package.json': '{"window":{"title":"Pkg"}}', 'A/MVgame/www/index.html': MV_HTML,
+    'A/MVgame/www/js/rpg_core.js': '// mv core', 'A/MVgame/www/js/plugins.js': PLUGINS,
+    'A/MVgame/www/js/plugins/NeedsPc.js': "var fs = require('fs');", 'A/MVgame/www/js/plugins/Guarded.js': "if (Utils.isNwjs()) { require('fs'); }",
+    'A/MVgame/www/js/plugins/Off.js': "require('x');", 'A/MVgame/www/data/System.json': '{"gameTitle":"MVゲーム","locale":"ja_JP"}',
+    'A/MVgame/www/audio/bgm/a.ogg': 'OggS-bgm', 'A/MVgame/www/save/file1.rpgsave': 'MV-ORIGINAL-1', 'A/MVgame/www/save/global.rpgsave': 'MV-G',
+    'A/MVgame/node_modules/x/js/rpg_core.js': '//', 'A/MVgame/node_modules/x/index.html': 'x',
+    **{f'A/deep/sub/MV2/{k}': v for k, v in mv2.items()}, **{f'B/copy/MV2/{k}': v for k, v in mv2.items()},
+    'MZok/index.html': '<html><head></head></html>', 'MZok/js/rmmz_core.js': '//', 'MZok/js/libs/vorbisdecoder.js': '// decoder',
+    'MZok/data/System.json': '{"gameTitle":"MZゲーム","advanced":{"screenWidth":1280,"screenHeight":720}}',
+    'C/1/2/3/MZdeep/index.html': 'x', 'C/1/2/3/MZdeep/js/rmmz_core.js': '//', 'packed.zip': 'PK',
+}.items():
+    (roots / rel).parent.mkdir(parents=True, exist_ok=True)
+    (roots / rel).write_text(data, encoding='utf-8', newline='')
 (work / 'lan').mkdir(exist_ok=True)
 config_path = work / 'lan' / 'config.json'
 config_path.write_text(json.dumps({'port': 0, 'bind': '127.0.0.1', 'passphrase': 'TEST-PASS-1234', 'saveDir': '../saves',
                                    'tlsDir': '../tls', 'hostNames': ['my-pc.local'],
-                                   'games': [{'id': 'g1', 'title': 'Game', 'path': '../game'}]}), encoding='utf-8')
+                                   'games': [{'id': 'g1', 'title': 'Game', 'path': '../game'},
+                                             {'id': 'mvfix', 'title': 'MV固定', 'path': '../roots/A/MVgame'}],
+                                   'gameRoots': ['../roots'], 'scanDepth': 4}), encoding='utf-8')
 
 
 def digest(folder):
@@ -44,7 +67,12 @@ def digest(folder):
 
 
 before = digest(game / 'save')
+result = {}
+before_roots = digest(roots)
 config = lan.Config(config_path)
+result['games_before_scan'] = sorted(config.library.games)
+result['rescan_direct'] = config.library.rescan()
+result['cache_written'] = (work / 'lan' / 'games-cache.json').is_file()
 
 
 class Peer(lan.Handler):
@@ -85,7 +113,6 @@ def req(method, path, body=None, peer='192.168.1.20', host=None, headers=None, a
     return out
 
 
-result = {}
 # network gate (before login): spoofed forwarding headers do not help a public peer
 result['public_peer'] = req('GET', '/', peer='203.0.113.9')['status']
 result['public_peer_spoofed_xff'] = req('GET', '/', peer='8.8.8.8', headers={'X-Forwarded-For': '192.168.1.20', 'X-Real-IP': '127.0.0.1', 'Forwarded': 'for=192.168.1.20'})['status']
@@ -172,6 +199,50 @@ result['bearer_save_put'] = req('PUT', '/games/g1/__lan/saves/file5', 'APP-5', h
 result['bearer_save_put_other_site'] = req('PUT', '/games/g1/__lan/saves/file6', 'X', headers={**bearer, **hdr, 'Origin': 'https://evil.example.com'})['status']
 result['bearer_save_read'] = req('GET', '/games/g1/__lan/saves/file5', headers=bearer)['body']
 result['bearer_runtime'] = req('GET', '/games/g1/Game.exe', headers=bearer)['status']
+
+# games found below gameRoots, MV
+mv_api = json.loads(req('GET', '/api/games', headers=bearer)['body'])
+result['api_games'] = sorted((g['id'] if not g['id'].startswith(('g1', 'mvfix')) and len(g['id']) != 12 else ('<hex>' if len(g['id']) == 12 else g['id']),
+                              g['title'], g['engine'], g['check'], sorted(g)) for g in mv_api)
+mv2_id = next(g['id'] for g in mv_api if g['title'] == 'MV Two')
+mz_id = next(g['id'] for g in mv_api if g['title'] == 'MZゲーム')
+detail = json.loads(req('GET', f'/api/games/{mv2_id}', headers=bearer)['body'])
+result['detail_mv2'] = {k: detail.get(k) for k in ('engine', 'language', 'screen', 'relPath', 'check', 'fixed', 'audio')}
+result['detail_mv2_has'] = sorted(k for k in ('size', 'files', 'updated', 'parent', 'copies', 'contentSize') if detail.get(k))
+fix = json.loads(req('GET', '/api/games/mvfix', headers=bearer)['body'])
+result['detail_mvfix'] = {k: fix.get(k) for k in ('title', 'engine', 'language', 'check', 'fixed', 'saves')}
+result['detail_mvfix_pc_only'] = fix.get('pcOnly')
+result['detail_mz'] = {k: json.loads(req('GET', f'/api/games/{mz_id}', headers=bearer)['body']).get(k) for k in ('engine', 'screen', 'title')}
+result['detail_unknown'] = req('GET', '/api/games/zzz', headers=bearer)['status']
+scan_status = json.loads(req('GET', '/api/scan', headers=bearer)['body'])
+result['scan_status'] = {k: scan_status.get(k) for k in ('MZ', 'MV', 'merged', 'found', 'archives', 'scanning')}
+result['scan_depth_limited'] = scan_status.get('depthLimited', 0) >= 1
+result['rescan_no_header'] = req('POST', '/api/rescan', '', headers=bearer)['status']
+result['rescan_no_login'] = req('POST', '/api/rescan', '', headers={'X-LAN-Play': '1'}, auth=False)['status']
+result['rescan_other_site'] = req('POST', '/api/rescan', '', headers={**bearer, 'X-LAN-Play': '1', 'Origin': 'https://evil.example.com', 'Authorization': f'Bearer {token}'})['status']
+result['rescan'] = req('POST', '/api/rescan', '', headers={**bearer, 'X-LAN-Play': '1'})['status']
+for _ in range(100):
+    if not config.library.scanning:
+        break
+    __import__('time').sleep(0.05)
+result['rescan_reused'] = config.library.status().get('reused')
+mv_index = req('GET', '/games/mvfix/index.html', headers=bearer)
+body = mv_index['body']
+result['mv_index'] = [mv_index['status'], '"saves": "server"' in body and '"id": "mvfix"' in body, 'saveToForage' in body,
+                      body.index('window.__rpgmv') < body.index('<title>mv</title>'), 'gb3ds-mv:' in body]
+result['mz_index_shim'] = 'saveToForage' in req('GET', '/games/g1/index.html', headers=bearer)['body']
+result['mv_files'] = {p: req('GET', f'/games/mvfix/{p}', headers=bearer)['status'] for p in (
+    'js/rpg_core.js', 'audio/bgm/a.ogg', 'Game.exe', 'package.json', 'www/js/rpg_core.js', 'save/file1.rpgsave',
+    'node_modules/x/index.html', 'js/../../Game.exe')}
+dec = req('GET', '/games/mvfix/__lan/vorbisdecoder.js', headers=bearer)
+result['mv_decoder'] = [dec['status'], dec['body']]
+result['mv_save_list'] = json.loads(req('GET', '/games/mvfix/__lan/saves/', headers=bearer)['body'])
+result['mv_save_read'] = req('GET', '/games/mvfix/__lan/saves/file1', headers=bearer)['body']
+result['mv_save_put'] = req('PUT', '/games/mvfix/__lan/saves/file2', 'MV-NEW-2', headers={**bearer, **hdr})['status']
+result['mv2_save_list'] = json.loads(req('GET', f'/games/{mv2_id}/__lan/saves/', headers=bearer)['body'])
+result['mv_save_files'] = sorted(p.name for p in (work / 'saves' / 'mvfix').iterdir())
+result['mv_hashed_id_dropped'] = lan.rpgmaker_scan.game_id(roots / 'A' / 'MVgame') not in config.library.games
+result['roots_unchanged'] = digest(roots) == before_roots
 
 saves = work / 'saves' / 'g1'
 result['save_dir_files'] = sorted(p.name.split('.removed-')[0] + ('.removed' if '.removed-' in p.name else '') for p in saves.iterdir())

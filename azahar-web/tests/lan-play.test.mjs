@@ -92,6 +92,50 @@ test('saves go to the dedicated folder; the game\'s save/ is copied once and nev
   assert.equal(r.original_save_unchanged, true);
 });
 
+test('games below gameRoots: MZ and MV found, copies merged, depth limited; ids from the path; "games" keep theirs', py, () => {
+  const r = run();
+  assert.deepEqual(r.games_before_scan, ['g1', 'mvfix'], 'without a cache only the games of "games" until the scan');
+  assert.equal(r.rescan_direct, true);
+  assert.equal(r.cache_written, true);
+  // summary only (id, title, engine, check), hundreds of games stay small
+  assert.deepEqual(r.api_games, [
+    ['<hex>', 'MV Two', 'MV', false, ['check', 'engine', 'id', 'title']],
+    ['<hex>', 'MZゲーム', 'MZ', false, ['check', 'engine', 'id', 'title']],
+    ['g1', 'Game', 'MZ', false, ['check', 'engine', 'id', 'title']],
+    ['mvfix', 'MV固定', 'MV', true, ['check', 'engine', 'id', 'title']],
+  ]);
+  assert.equal(r.mv_hashed_id_dropped, true, 'a game of "games" found again keeps its id (and saves)');
+  assert.deepEqual(r.detail_mv2, { engine: 'MV', language: 'en', screen: [816, 624], relPath: 'A/deep/sub/MV2', check: false, fixed: false, audio: { ogg: 1, m4a: 0 } });
+  assert.deepEqual(r.detail_mv2_has, ['contentSize', 'copies', 'files', 'parent', 'size', 'updated']);
+  assert.deepEqual(r.detail_mvfix, { title: 'MV固定', engine: 'MV', language: 'ja', check: true, fixed: true, saves: ['file1.rpgsave', 'global.rpgsave'] });
+  assert.deepEqual(r.detail_mvfix_pc_only, [{ plugin: 'NeedsPc', uses: ['require'], guarded: false }, { plugin: 'Guarded', uses: ['require'], guarded: true }],
+    'switched-off plugins are not counted; a plugin checking for NW.js first is not 要確認');
+  assert.deepEqual(r.detail_mz, { engine: 'MZ', screen: [1280, 720], title: 'MZゲーム' });
+  assert.equal(r.detail_unknown, 404);
+  assert.deepEqual(r.scan_status, { MZ: 1, MV: 2, merged: 1, found: 4, archives: 1, scanning: false }, 'node_modules and too deep folders are not entered');
+  assert.equal(r.scan_depth_limited, true);
+  assert.equal(r.rescan_no_header, 403);
+  assert.equal(r.rescan_no_login, 401);
+  assert.equal(r.rescan_other_site, 403);
+  assert.equal(r.rescan, 202);
+  assert.equal(r.rescan_reused, 3, 'unchanged games are not read again');
+  assert.equal(r.roots_unchanged, true, 'the game folders are only read');
+});
+
+test('MV: www/ is the top of the game, its index.html gets the MV script, saves (.rpgsave) are kept on the PC', py, () => {
+  const r = run();
+  assert.deepEqual(r.mv_index, [200, true, false, true, true], "MV script (no MZ one), before the game's own scripts");
+  assert.equal(r.mz_index_shim, true);
+  assert.deepEqual(r.mv_files, { 'js/rpg_core.js': 200, 'audio/bgm/a.ogg': 200, 'Game.exe': 404, 'package.json': 404,
+    'www/js/rpg_core.js': 404, 'save/file1.rpgsave': 404, 'node_modules/x/index.html': 404, 'js/../../Game.exe': 404 });
+  assert.deepEqual(r.mv_decoder, [200, '// decoder'], "MZ's Ogg Vorbis decoder, taken from an MZ game found");
+  assert.deepEqual(r.mv_save_list, ['file1', 'global'], 'www/save/*.rpgsave copied once');
+  assert.equal(r.mv_save_read, 'MV-ORIGINAL-1');
+  assert.equal(r.mv_save_put, 204);
+  assert.deepEqual(r.mv2_save_list, [], 'every game has its own saves');
+  assert.deepEqual(r.mv_save_files, ['.imported', 'file1.rpgsave', 'file2.rpgsave', 'global.rpgsave']);
+});
+
 test('the web app: CORS for its own origins only, a token from the passphrase, no cookies', py, () => {
   const r = run();
   assert.deepEqual(r.preflight_app, [204, 'https://3ds-web.pocket-lab.workers.dev', true, 'true']);
@@ -157,8 +201,12 @@ test('home: addresses of the home network only, https unless http is written; to
 
 test('home: the PC\'s game list and the token request, and what the user sees when the PC cannot be reached', async () => {
   const calls = [];
-  const ok = async (url, init) => { calls.push([String(url), init]); return Response.json([{ id: 'tsuma', title: '題名' }, { id: 'BAD ID', title: 'x' }]); };
-  assert.deepEqual(await fetchLanGames('https://192.168.1.10:8765/', 'v1.1.a', ok), { status: 'ok', games: [{ id: 'tsuma', title: '題名' }] });
+  const ok = async (url, init) => {
+    calls.push([String(url), init]);
+    return Response.json([{ id: 'tsuma', title: '題名' }, { id: 'BAD ID', title: 'x' }, { id: '0123456789ab', title: 'MV', engine: 'MV', check: true, size: 5 }]);
+  };
+  assert.deepEqual(await fetchLanGames('https://192.168.1.10:8765/', 'v1.1.a', ok), { status: 'ok', games: [
+    { id: 'tsuma', title: '題名', engine: 'MZ', check: false }, { id: '0123456789ab', title: 'MV', engine: 'MV', check: true }] });
   assert.equal(calls[0][0], 'https://192.168.1.10:8765/api/games');
   assert.equal(calls[0][1].headers.Authorization, 'Bearer v1.1.a');
   assert.deepEqual(await fetchLanGames('https://x/', 't', async () => new Response('', { status: 401 })), { status: 'login' });

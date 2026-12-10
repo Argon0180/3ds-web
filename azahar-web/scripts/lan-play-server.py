@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
-"""Play the PC games (RPG Maker MZ) of this PC from a phone on the same Wi-Fi, without downloading.
+"""Play the PC games (RPG Maker MZ and MV) of this PC from a phone on the same Wi-Fi, without downloading.
 
 Python standard library only (plus the openssl command for the certificates, which Git for Windows
 includes). Serves, inside the home network:
   /games/<id>/<path>    the browser part of a game (index.html and audio css data effects fonts icon
                         img js movies). Never the NW.js runtime, save/ or logs; nothing outside the
-                        game folder. index.html gets a small script that keeps saves on this PC.
+                        game folder (MV: its www folder). index.html gets a small script that keeps
+                        saves on this PC (MV: also its audio fallback, gaemboy3ds-rpgmv-shim.js).
   /games/<id>/__lan/saves/[<name>]   saves of the game (list, GET, PUT, DELETE)
-  /api/games            the list of games;  POST /api/token  passphrase -> token (for the app)
+  /games/<id>/__lan/vorbisdecoder.js  MZ's Ogg Vorbis decoder for MV games (from an MZ game found)
+  /api/games            the list of games (summary: id, title, engine, check)
+  /api/games/<id>       everything known about one game (size, files, screen, language, ...)
+  /api/scan             the last scan (counts, time);  POST /api/rescan  look for games again
+  POST /api/token       passphrase -> token (for the app)
   /                     login (passphrase) and the list of games, for a browser opening this server
   /app/<file>           the play screen of the web app (rpgmz.html and its scripts, read from
                         azahar-web/web), for the page above
 Saves are kept on this PC in SAVE_DIR/<id>/ (default work/lan-saves/<id>/), one file per save in
-the same format as the game's own save/*.rmmzsave. The game's save/ folder is only read: on the
-first start of a game its *.rmmzsave files are copied into SAVE_DIR/<id>/ once.
+the same format as the game's own save/*.rmmzsave (MV: *.rpgsave). The game's save/ folder is only
+read: on the first start of a game its save files are copied into SAVE_DIR/<id>/ once.
+
+Games: "games" lists single games (id chosen in the config: keep it, the saves are kept under it);
+"gameRoots" lists parent folders searched for games (scripts/rpgmaker_scan.py: MZ js/rmmz_core.js,
+MV www/js/rpg_core.js or js/rpg_core.js, at most "scanDepth" (6) folders deep; copies merged). Their
+id is made from the folder's path (12 hex). The list is kept in "scanCache" (default
+games-cache.json next to the config), used at once at start, and searched again in the background
+at every start and on POST /api/rescan (unchanged games are not read again).
 
 https: with `init-tls` this PC gets its own certificate authority (CA) and a server certificate; the
 server then listens with https (the web app on https can only reach https), and serves the CA
@@ -34,7 +46,8 @@ SameSite=Lax) or a token. Writes also need the header X-LAN-Play: 1 (no cross-si
 Config (JSON, keep it outside git, e.g. work/lan-play/config.json):
   { "port": 8765, "bind": "0.0.0.0", "passphrase": "...", "saveDir": "work/lan-saves",
     "hostNames": ["my-pc.local"], "allowOrigins": [], "tlsDir": "../private/lan-tls",
-    "games": [ { "id": "tsuma", "title": "Title", "path": "D:/Games/Some MZ game" } ] }
+    "games": [ { "id": "tsuma", "title": "Title", "path": "D:/Games/Some MZ game" } ],
+    "gameRoots": ["E:/Games"], "scanDepth": 6 }
   id: 1-32 of a-z 0-9 - _ . Relative paths are relative to the config file's folder.
 
 usage:
@@ -64,6 +77,9 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rpgmaker_scan  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / 'azahar-web' / 'web'
 DEFAULT_CONFIG = ROOT / 'work' / 'lan-play' / 'config.json'
@@ -79,6 +95,8 @@ GAME_DIRS = ('audio', 'css', 'data', 'effects', 'fonts', 'icon', 'img', 'js', 'm
 APP_FILES = ('rpgmz.html', 'gaemboy3ds-rpgmz-page.js', 'gaemboy3ds-rpgmz.js', 'gaemboy3ds-rpgmz-pad.js', 'gaemboy3ds-lan.js')
 ID_RE = re.compile(r'^[a-z0-9_.-]{1,32}$')
 SAVE_NAME_RE = re.compile(r'^(file(?:0|[1-9]\d{0,2})|global|config)$')
+SAVE_EXT = rpgmaker_scan.SAVE_EXT
+MV_SHIM = WEB / 'gaemboy3ds-rpgmv-shim.js'
 MAX_SAVE = 16 * 1024 * 1024
 TYPES = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -138,6 +156,27 @@ SAVE_SHIM = r"""<script>
   window.addEventListener('load', patch);
 })();
 </script>"""
+
+
+def inject(html, script):
+    """Puts script at the start of the page's head (before the game's own scripts)."""
+    m = re.search(r'<head[^>]*>', html, re.I)
+    if m:
+        return html[:m.end()] + '\n' + script + html[m.end():]
+    return script + html
+
+
+def game_shim(game):
+    """The script index.html gets. MZ: saves on this PC. MV: saves on this PC, a localStorage of its
+    own, and the audio fallback (web/gaemboy3ds-rpgmv-shim.js)."""
+    if game['engine'] != 'MV':
+        return SAVE_SHIM
+    audio = game.get('audio')
+    if audio is None:
+        audio = rpgmaker_scan.audio_kinds(game['content'])
+    cfg = {'id': game['id'], 'saves': 'server', 'm4a': int(audio.get('m4a', 0)), 'decoder': '__lan/vorbisdecoder.js'}
+    code = MV_SHIM.read_text(encoding='utf-8')
+    return f'<script>window.__rpgmv = {json.dumps(cfg)};</script>\n<script>\n{code}\n</script>'
 
 
 # ---------------------------------------------------------------- pure checks (tested)
@@ -261,29 +300,133 @@ class Config:
         self.tls_dir = (base / data['tlsDir']).resolve() if data.get('tlsDir') else DEFAULT_TLS_DIR
         self.tls_ips = [str(ipaddress.ip_address(a)) for a in data.get('tlsIps', [])]
         self.save_dir = (base / data.get('saveDir', str(ROOT / 'work' / 'lan-saves'))).resolve()
-        self.games = {}
+        self.fixed = {}
         for g in data.get('games', []):
             gid = str(g.get('id', ''))
             if not ID_RE.match(gid):
                 raise SystemExit(f'bad game id {gid!r} (a-z 0-9 - _ . , up to 32)')
             path = (base / g['path']).resolve()
-            if not (path / 'index.html').is_file() or not (path / 'js' / 'rmmz_core.js').is_file():
-                raise SystemExit(f'{gid}: not an RPG Maker MZ folder: {path}')
+            hit = rpgmaker_scan.detect(path)
+            if not hit:
+                raise SystemExit(f'{gid}: not an RPG Maker MZ / MV folder: {path}')
             if self.save_dir == path or path in self.save_dir.parents:
                 raise SystemExit(f'{gid}: saveDir must not be inside the game folder')
-            self.games[gid] = {'id': gid, 'title': str(g.get('title') or gid), 'path': path}
+            self.fixed[gid] = {'id': gid, 'title': str(g.get('title') or gid), 'path': path, 'engine': hit[0],
+                               'content': hit[1], 'fixed': True}
+        self.game_roots = [(base / r).resolve() for r in data.get('gameRoots', [])]
+        for r in self.game_roots:
+            if self.save_dir == r or r in self.save_dir.parents:
+                raise SystemExit(f'saveDir must not be inside a folder of gameRoots: {r}')
+        self.scan_depth = max(1, min(12, int(data.get('scanDepth', rpgmaker_scan.MAX_DEPTH))))
+        self.scan_cache = (base / data.get('scanCache', 'games-cache.json')).resolve()
+        self.vorbis_decoder = (base / data['vorbisDecoder']).resolve() if data.get('vorbisDecoder') else None
         key_file = self.path.parent / 'session.key'
         if not key_file.exists():
             key_file.write_text(secrets.token_hex(32), encoding='ascii')
         self.key = bytes.fromhex(key_file.read_text(encoding='ascii').strip())
+        self.library = Library(self)
+
+
+class Library:
+    """The games: those of "games" (fixed ids) and those found below "gameRoots" (cached list)."""
+
+    def __init__(self, config):
+        self.config = config
+        self.lock = threading.Lock()
+        self.scanning = False
+        self.scan = {'games': [], 'stats': {}}
+        if config.game_roots and config.scan_cache.is_file():
+            try:
+                self.scan = json.loads(config.scan_cache.read_text(encoding='utf-8'))
+            except ValueError:
+                pass
+        self.games = self._merge(self.scan)
+
+    def _merge(self, scan):
+        games = dict(self.config.fixed)
+        fixed_paths = {os.path.normcase(str(g['path'])): g['id'] for g in games.values()}
+        roots = {os.path.normcase(str(r)) for r in self.config.game_roots}
+        for g in scan.get('games', []):
+            paths = [g['path'], *g.get('copies', [])]
+            fixed = next((fixed_paths[k] for k in (os.path.normcase(str(Path(p).resolve())) for p in paths) if k in fixed_paths), None)
+            if fixed:
+                # a game of "games": its own id, title and folder (and so its saves) win; the rest is the scan's
+                f = games[fixed]
+                games[fixed] = {**g, 'id': f['id'], 'title': f['title'], 'path': f['path'], 'content': f['content'],
+                                'engine': f['engine'], 'fixed': True}
+                continue
+            if os.path.normcase(str(Path(g['parent']).resolve())) not in roots:
+                continue  # a parent folder no longer in the config
+            if not ID_RE.match(g['id']) or g['id'] in games:
+                continue
+            games[g['id']] = {**g, 'path': Path(g['path']), 'content': Path(g['content'])}
+        return games
+
+    def get(self, gid):
+        return self.games.get(gid)
+
+    def summary(self):
+        """The list for the app: short, so that hundreds of games stay small."""
+        return [{'id': g['id'], 'title': g['title'], 'engine': g['engine'], 'check': bool(g.get('check'))}
+                for g in sorted(self.games.values(), key=lambda g: (not g.get('fixed'), g['title']))]
+
+    def detail(self, gid):
+        g = self.games.get(gid)
+        if not g:
+            return None
+        out = {k: (v.as_posix() if isinstance(v, Path) else v) for k, v in g.items() if k not in ('stamp', 'fingerprint')}
+        out['fixed'] = bool(g.get('fixed'))
+        return out
+
+    def status(self):
+        return {**self.scan.get('stats', {}), 'scanning': self.scanning,
+                'roots': [r.as_posix() for r in self.config.game_roots], 'games': len(self.games)}
+
+    def rescan(self):
+        """Looks for games again (blocking). False when a scan is running already or there is nothing to scan."""
+        with self.lock:
+            if self.scanning or not self.config.game_roots:
+                return False
+            self.scanning = True
+        try:
+            scan = rpgmaker_scan.scan(self.config.game_roots, self.config.scan_depth, cache=self.scan)
+            self.scan = scan
+            self.games = self._merge(scan)
+            self.config.scan_cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.config.scan_cache.with_name(self.config.scan_cache.name + '.tmp')
+            tmp.write_text(json.dumps(scan, ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, self.config.scan_cache)
+            return True
+        finally:
+            self.scanning = False
+
+    def rescan_later(self):
+        if not self.config.game_roots or self.scanning:
+            return False
+        threading.Thread(target=self.rescan, daemon=True).start()
+        return True
+
+    def decoder(self):
+        """MZ's Ogg Vorbis decoder (js/libs/vorbisdecoder.js) for MV games: from the config, else an MZ game."""
+        if self.config.vorbis_decoder and self.config.vorbis_decoder.is_file():
+            return self.config.vorbis_decoder
+        for g in self.games.values():
+            if g['engine'] == 'MZ':
+                f = Path(g['content']) / 'js' / 'libs' / 'vorbisdecoder.js'
+                if f.is_file():
+                    return f
+        return None
 
 
 class Saves:
-    """SAVE_DIR/<id>/<name>.rmmzsave, written atomically; the previous version is kept as .bak."""
+    """SAVE_DIR/<id>/<name>.rmmzsave (MV: .rpgsave), written atomically; the previous version is kept as .bak."""
     lock = threading.Lock()
 
     def __init__(self, config):
         self.config = config
+
+    def ext(self, gid):
+        return SAVE_EXT[self.config.library.get(gid)['engine']]
 
     def folder(self, gid):
         folder = self.config.save_dir / gid
@@ -291,37 +434,37 @@ class Saves:
             if not folder.exists():
                 folder.mkdir(parents=True)
                 # First start: copy the PC saves once (the game's save/ folder is only read).
-                src = self.config.games[gid]['path'] / 'save'
-                if src.is_dir():
-                    for f in sorted(src.glob('*.rmmzsave')):
-                        if SAVE_NAME_RE.match(f.stem):
+                game, ext = self.config.library.get(gid), self.ext(gid)
+                for src in rpgmaker_scan.save_dirs(game['path'], game['content']):
+                    for f in sorted(src.glob(f'*{ext}')):
+                        if SAVE_NAME_RE.match(f.stem) and not (folder / f.name).exists():
                             shutil.copyfile(f, folder / f.name)
                 (folder / '.imported').write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf-8')
         return folder
 
     def names(self, gid):
-        return sorted(f.stem for f in self.folder(gid).glob('*.rmmzsave') if SAVE_NAME_RE.match(f.stem))
+        return sorted(f.stem for f in self.folder(gid).glob(f'*{self.ext(gid)}') if SAVE_NAME_RE.match(f.stem))
 
     def read(self, gid, name):
-        f = self.folder(gid) / f'{name}.rmmzsave'
+        f = self.folder(gid) / f'{name}{self.ext(gid)}'
         return f.read_bytes() if f.is_file() else None
 
     def write(self, gid, name, data):
-        folder = self.folder(gid)
-        f = folder / f'{name}.rmmzsave'
+        folder, ext = self.folder(gid), self.ext(gid)
+        f = folder / f'{name}{ext}'
         with self.lock:
             tmp = folder / f'.{name}.{secrets.token_hex(4)}.tmp'
             tmp.write_bytes(data)
             if f.exists():
-                shutil.copyfile(f, folder / f'{name}.rmmzsave.bak')
+                shutil.copyfile(f, folder / f'{name}{ext}.bak')
             os.replace(tmp, f)
 
     def remove(self, gid, name):
-        folder = self.folder(gid)
-        f = folder / f'{name}.rmmzsave'
+        folder, ext = self.folder(gid), self.ext(gid)
+        f = folder / f'{name}{ext}'
         with self.lock:
             if f.exists():  # kept, renamed: nothing is deleted for good
-                os.replace(f, folder / f'{name}.rmmzsave.removed-{int(time.time())}')
+                os.replace(f, folder / f'{name}{ext}.removed-{int(time.time())}')
 
 
 # ---------------------------------------------------------------- certificates (openssl)
@@ -482,8 +625,9 @@ def login_page(error=''):
 
 def list_page(games):
     cards = ''.join(
-        f'<div class="card"><b>{html_escape(g["title"])}</b><span class="chip">MZ</span>'
-        f'<a class="btn" href="/app/rpgmz.html?lan={urllib.parse.quote(g["id"])}">遊ぶ</a></div>' for g in games)
+        f'<div class="card"><b>{html_escape(g["title"])}</b><span class="chip">{html_escape(g["engine"])}</span>'
+        + ('<span class="chip">要確認</span>' if g.get('check') else '')
+        + f'<a class="btn" href="/app/rpgmz.html?lan={urllib.parse.quote(g["id"])}">遊ぶ</a></div>' for g in games)
     return f"""<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>PCで遊ぶ</title>{STYLE}</head><body><main>
 <h1>PCのゲーム</h1>{cards or '<p>設定ファイルにゲームがありません。</p>'}
 <p>セーブはこのPCの専用フォルダーに保存されます（ゲームの save フォルダーは変更しません）。</p>
@@ -602,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
     def save_target(self, path):
         """(game id, save name or '') for /games/<id>/__lan/saves/[<name>], else None."""
         m = re.match(r'^/games/([^/]+)/__lan/saves/([^/]*)$', path)
-        if not m or m.group(1) not in self.config.games:
+        if not m or not self.config.library.get(m.group(1)):
             return None
         name = urllib.parse.unquote(m.group(2))
         return (m.group(1), name) if name == '' or SAVE_NAME_RE.match(name) else (m.group(1), None)
@@ -632,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urllib.parse.urlsplit(self.path).path
         if path in ('/', '/index.html'):
-            return self.send(200, list_page(self.config.games.values()) if self.logged_in() else login_page(), 'text/html; charset=utf-8')
+            return self.send(200, list_page(self.config.library.summary()) if self.logged_in() else login_page(), 'text/html; charset=utf-8')
         if not self.logged_in():
             return self.send(HTTPStatus.UNAUTHORIZED, 'ログインが必要です。')
         if path.startswith('/app/'):
@@ -651,17 +795,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, data, 'text/plain; charset=utf-8') if data is not None else self.send(404, 'なし')
         m = re.match(r'^/games/([^/]+)/(.+)$', path)
         if m:
-            game = self.config.games.get(m.group(1))
-            target = game and safe_game_path(game['path'], m.group(2))
+            game = self.config.library.get(m.group(1))
+            if game and m.group(2) == '__lan/vorbisdecoder.js':
+                decoder = self.config.library.decoder()
+                return self.send_file(decoder) if decoder else self.send(404, 'ありません。')
+            target = game and safe_game_path(game['content'], m.group(2))
             if not target:
                 return self.send(404, 'ありません。')
             if m.group(2).lower() == 'index.html':
                 text = target.read_text(encoding='utf-8', errors='replace')
-                text = text.replace('</head>', SAVE_SHIM + '\n</head>', 1) if '</head>' in text else SAVE_SHIM + text
-                return self.send(200, text, 'text/html; charset=utf-8')
+                return self.send(200, inject(text, game_shim(game)), 'text/html; charset=utf-8')
             return self.send_file(target)
         if path == '/api/games':
-            return self.json(200, [{'id': g['id'], 'title': g['title']} for g in self.config.games.values()])
+            return self.json(200, self.config.library.summary())
+        if path.startswith('/api/games/'):
+            detail = self.config.library.detail(urllib.parse.unquote(path[len('/api/games/'):]))
+            return self.json(200, detail) if detail else self.send(404, 'ありません。')
+        if path == '/api/scan':
+            return self.json(200, self.config.library.status())
         return self.send(404, 'ありません。')
 
     def do_POST(self):
@@ -681,6 +832,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(401, {'error': '合言葉が違います。'})
             token = make_session(self.config.key)
             return self.json(200, {'token': token, 'expires': int(token.split('.')[1])})
+        if path == '/api/rescan':
+            if not self.logged_in():
+                return self.send(401, 'ログインが必要です。')
+            if not self.write_allowed():
+                return self.send(403, '拒否しました。')
+            started = self.config.library.rescan_later()
+            return self.json(202 if started else 200, {**self.config.library.status(), 'started': started})
         if not self.same_origin():
             return self.send(403, '別サイトからの要求は拒否しました。')
         if path == '/login':
@@ -860,7 +1018,11 @@ def main(argv):
     config = Config(argv[1] if len(argv) == 2 else DEFAULT_CONFIG)
     server, ca_server = make_servers(config)
     scheme = 'https' if server.ssl_context else 'http'
-    print(f'PCで遊ぶ: {len(config.games)} games, saves in {config.save_dir}')
+    games = config.library.games.values()
+    print(f'PCで遊ぶ: {len(games)} games (MZ {sum(g["engine"] == "MZ" for g in games)}, '
+          f'MV {sum(g["engine"] == "MV" for g in games)}), saves in {config.save_dir}')
+    if config.library.rescan_later():
+        print(f'  looking for games below {len(config.game_roots)} folders in the background (the list grows when done)')
     for a in lan_addresses() or ['<this PC\'s LAN IP>']:
         print(f'  address for the app: {scheme}://{a}:{config.port}/')
         if ca_server:

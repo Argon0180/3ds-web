@@ -13,6 +13,7 @@ const DIR = 'gb3ds-cloud-library';
 const LOGOUT_PENDING = 'gb3ds-cloud-logout-pending';
 const SAFETY_BYTES = 256 * 1024 * 1024;
 const LAST_KEY = 'gb3ds-cloud-last'; // id of the library game started last (display only)
+export const LAN_PAGE = 60; // PC games shown at first, and added by every "もっと見る"
 
 // Short card names and abstract thumbnail styles (CSS classes, no game artwork).
 const THEMES = [
@@ -32,7 +33,7 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     list: $('cloud-list'), logout: $('cloud-logout'), title: $('cloud-title'), manage: $('cloud-manage'),
     recent: $('cloud-recent'), recentWrap: $('cloud-recent-wrap'), head: $('cloud-head'), empty: $('cloud-empty'),
     tabs: $('platform-tabs'), view: $('selection-view') };
-  const state = { online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '',
+  const state = { lanShown: LAN_PAGE, online: false, loggedIn: false, remote: [], local: new Map(), downloading: null, progress: '',
     platform: loadPlatform() };
   if (!navigator.storage?.getDirectory) {
     ui.section.hidden = false;
@@ -90,6 +91,22 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
     if (text !== undefined) node.textContent = text;
     return node;
   };
+  const lanCards = new Map();
+  function lanCard(game) {
+    const key = `${game.id}|${game.title}|${game.engine}|${game.check}`;
+    let li = lanCards.get(key);
+    if (li) return li;
+    li = el('li', 'game-card');
+    li.title = game.title;
+    li.append(thumb(game), el('div', 'game-name', themeOf(game.title).short),
+      el('span', 'chip lan', `PC · ${game.engine || 'MZ'}${game.check ? ' · 要確認' : ''}`));
+    const actions = el('div', 'card-actions');
+    actions.append(button('遊ぶ（PCから）', () => { location.href = `./rpgmz.html?pc=${encodeURIComponent(game.id)}`; }, false));
+    li.append(actions);
+    if (lanCards.size > 2000) lanCards.clear();
+    lanCards.set(key, li);
+    return li;
+  }
   function thumb(item) {
     const node = el('div', `thumb ${themeOf(item.title).theme}`);
     node.setAttribute('aria-hidden', 'true');
@@ -164,15 +181,19 @@ export function initCloudLibrary({ boot, notice, log = () => {}, version = '26' 
         ui.manage.append(row);
       }
     }
-    for (const game of lanGames()) {
-      const li = el('li', 'game-card');
-      li.hidden = !!ui.tabs && state.platform !== 'pc';
-      li.title = game.title;
-      const chipEl = el('span', 'chip lan', 'PC · 同じWi-Fi');
-      li.append(thumb(game), el('div', 'game-name', themeOf(game.title).short), chipEl);
-      const actions = el('div', 'card-actions');
-      actions.append(button('遊ぶ（PCから）', () => { location.href = `./rpgmz.html?pc=${encodeURIComponent(game.id)}`; }, false));
-      li.append(actions);
+    // The PC's games (hundreds possible): cards are made once and reused by every render, and only
+    // the first LAN_PAGE are shown until "もっと見る".
+    const pcGames = lanGames();
+    const pcHidden = !!ui.tabs && state.platform !== 'pc';
+    for (const game of pcGames.slice(0, state.lanShown)) {
+      const li = lanCard(game);
+      li.hidden = pcHidden;
+      ui.list.append(li);
+    }
+    if (pcGames.length > state.lanShown) {
+      const li = el('li', 'game-card lan-more');
+      li.hidden = pcHidden;
+      li.append(button(`もっと見る（残り${pcGames.length - state.lanShown}本）`, () => { state.lanShown += LAN_PAGE; render(); }, false));
       ui.list.append(li);
     }
     // "最近プレイ": the game started last on this device, if its copy is still complete.

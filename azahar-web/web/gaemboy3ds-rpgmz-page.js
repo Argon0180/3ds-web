@@ -61,12 +61,13 @@ async function gameWindow(timeoutMs = 20000) {
   }
 }
 
-// MZ fills the window only on phones and NW.js; this screen always fits the game to the window
-// (same as pressing F3 in the game). Graphics is ready a moment after the iframe's load event.
+// MZ / MV fill the window only on phones and NW.js; this screen always fits the game to the window
+// (same as pressing F3 in the game). Graphics is ready a moment after the iframe's load event
+// (MZ: Graphics._app, MV: Graphics._renderer).
 async function stretch() {
   for (let i = 0; i < 100; i++) {
     const g = frame.contentWindow?.Graphics;
-    if (g?._app) {
+    if ((g?._app || g?._renderer) && g._updateAllElements) {
       if (!g._stretchEnabled) { g._stretchEnabled = true; g._updateAllElements(); }
       return;
     }

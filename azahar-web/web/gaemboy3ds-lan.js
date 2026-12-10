@@ -98,7 +98,7 @@ export async function fetchLanGames(base, token, fetcher = timed) {
     const list = await res.json();
     const games = (Array.isArray(list) ? list : [])
       .filter((g) => g && LAN_ID_RE.test(g.id))
-      .map((g) => ({ id: g.id, title: String(g.title || g.id).slice(0, 200) }));
+      .map((g) => ({ id: g.id, title: String(g.title || g.id).slice(0, 200), engine: g.engine === 'MV' ? 'MV' : 'MZ', check: g.check === true }));
     return { status: 'ok', games };
   } catch { return { status: 'offline' }; }
 }

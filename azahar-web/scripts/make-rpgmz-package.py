@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack the browser part of an RPG Maker MZ game you own into one private-library item.
+"""Pack the browser part of an RPG Maker MZ (or MV) game you own into one private-library item.
 
 The game folder is only read. Only the files the browser needs are packed (index.html and the
 folders audio, css, data, effects, fonts, icon, img, js, movies); the NW.js runtime (Game.exe,
@@ -8,8 +8,11 @@ folders audio, css, data, effects, fonts, icon, img, js, movies); the NW.js runt
 
 Archive layout (little endian), read by gaemboy3ds-rpgmz.js on the device:
   b'RPGMZPK1'  u32 header length N  header (UTF-8 JSON, N bytes)  file data...
-  header = {"version": 1, "title": ..., "gameId": ..., "files": [[path, offset, size], ...]}
+  header = {"version": 1, "title": ..., "gameId": ..., "engine": "MZ" | "MV", "files": [[path, offset, size], ...]}
   offset counts from the first byte after the header; path is the relative POSIX path.
+  MV: the content of www/ (the NW.js layout) or of the folder is packed as the top of the archive;
+  its gameId is made from the folder's path. Only "pack" accepts MV for now: the device side plays
+  MV games of the PC (lan-play-server.py), not yet downloaded ones, so MV is not added to the library.
 
 The archive is written to WORK_DIR and then split by make-library.py into parts of 24 MiB below
 LIBRARY_DIR with "kind": "rpgmz" in its manifest and in index.json. Nothing is uploaded.
@@ -39,10 +42,23 @@ def load_library():
     return module
 
 
+def load_scan():
+    spec = importlib.util.spec_from_file_location('rpgmaker_scan', Path(__file__).with_name('rpgmaker_scan.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def content_of(game):
+    """(engine, folder whose files are packed): MZ the game folder, MV its www folder (or the folder)."""
+    hit = load_scan().detect(game)
+    if not hit:
+        raise SystemExit('not an RPG Maker MZ / MV game folder (js/rmmz_core.js or js/rpg_core.js, and index.html needed)')
+    return hit
+
+
 def collect(game):
-    game = Path(game)
-    if not (game / 'js' / 'rmmz_core.js').is_file() or not (game / 'index.html').is_file():
-        raise SystemExit('not an RPG Maker MZ game folder (js/rmmz_core.js and index.html needed)')
+    game = content_of(game)[1]
     files = [game / name for name in TOP_FILES]
     for name in DIRS:
         root = game / name
@@ -63,7 +79,7 @@ def collect(game):
 
 def check_plugins(game):
     warnings = []
-    for p in sorted((Path(game) / 'js' / 'plugins').glob('*.js')):
+    for p in sorted((content_of(game)[1] / 'js' / 'plugins').glob('*.js')):
         text = p.read_text(encoding='utf8', errors='replace')
         hits = [w for w in NODE_ONLY if w in text]
         if hits:
@@ -73,14 +89,16 @@ def check_plugins(game):
 
 def pack(game, title, archive):
     game = Path(game)
+    engine, content = content_of(game)
     entries, left_out = collect(game)
-    system = json.loads((game / 'data' / 'System.json').read_text(encoding='utf-8-sig'))
+    system = json.loads((content / 'data' / 'System.json').read_text(encoding='utf-8-sig'))
+    game_id = system.get('advanced', {}).get('gameId') if engine == 'MZ' else load_scan().game_id(game)
     files, offset = [], 0
     for rel, p in entries:
         size = p.stat().st_size
         files.append([rel, offset, size])
         offset += size
-    header = json.dumps({'version': 1, 'title': title, 'gameId': system.get('advanced', {}).get('gameId'),
+    header = json.dumps({'version': 1, 'title': title, 'gameId': game_id, 'engine': engine,
                          'files': files}, ensure_ascii=False, separators=(',', ':')).encode('utf8')
     archive = Path(archive)
     archive.parent.mkdir(parents=True, exist_ok=True)
@@ -94,7 +112,7 @@ def pack(game, title, archive):
     total = archive.stat().st_size
     if total != len(MAGIC) + 4 + len(header) + offset:
         raise SystemExit('archive size mismatch')
-    return {'archive': str(archive), 'files': len(files), 'bytes': total, 'left_out': left_out,
+    return {'archive': str(archive), 'engine': engine, 'files': len(files), 'bytes': total, 'left_out': left_out,
             'plugin_warnings': check_plugins(game)}
 
 
@@ -114,6 +132,8 @@ def main(argv):
                          ensure_ascii=False))
     elif len(argv) == 5:
         game, title, work, library = argv[1], argv[2], Path(argv[3]), Path(argv[4])
+        if content_of(game)[0] != 'MZ':
+            raise SystemExit('MV games are not added to the library yet (the device plays MV only from the PC); "pack" works')
         system = json.loads((Path(game) / 'data' / 'System.json').read_text(encoding='utf-8-sig'))
         archive = work / f'rpgmz-{system.get("advanced", {}).get("gameId", "game")}.rpgmzpack'
         if archive.exists():
